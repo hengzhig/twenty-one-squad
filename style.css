@@ -262,6 +262,8 @@ h2 { font-size: 17px; font-weight: 800; letter-spacing: .04em; }
 .role-text { min-width: 0; flex: 1; display: grid; gap: 2px; }
 .role-text strong { font-size: 14px; }
 .role-text small { font-size: 12px; color: #c3c6ae; }
+.reward-group { margin: 0 0 6px; color: var(--gold); font-size: 12px; }
+.reward-tier { margin-left: 4px; color: var(--muted); font-size: 11px; font-weight: 400; }
 .check, .reward-arrow { display: grid; place-items: center; width: 20px; height: 20px; flex: none; background: #252e22; border: 1px solid #667357; color: var(--green); font: 14px var(--mono); }
 .role-option[aria-pressed="true"] .check { background: #a9bf7e; color: #273321; }
 .ability-symbol { color: #f1d292; font: 21px var(--mono); }
@@ -297,6 +299,7 @@ kbd { margin-left: 4px; padding: 1px 4px; border: 1px solid currentColor; border
 .control-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin-top: 8px; color: var(--muted); font-size: 11px; }
 .peek-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .peek-result { color: #f2d896; font-size: 12px; }
+[data-action="swap-skip"] { margin-top: 6px; }
 .phase-note { color: #e5ba9d; min-height: 42px; display: flex; align-items: center; font-size: 13px; }
 .squad { padding: 11px 14px; }
 .squad-list { margin-top: 7px; display: grid; gap: 4px; }
@@ -307,8 +310,6 @@ kbd { margin-left: 4px; padding: 1px 4px; border: 1px solid currentColor; border
 .squad-unit .role-text { gap: 0; }
 .squad-unit .role-text strong { font-size: 13px; }
 .squad-unit .role-text small { font-size: 10px; }
-.upgrade-list { display: flex; gap: 4px; flex-wrap: wrap; list-style: none; padding: 0; margin-top: 8px; }
-.upgrade-list li { color: #f0d093; background: #333423; border: 1px solid #716141; padding: 1px 5px; font-size: 11px; }
 .enemy-panel { padding: 11px 14px; }
 .enemy-list { list-style: none; padding: 0; margin-top: 2px; }
 .enemy-entry { display: flex; align-items: flex-start; gap: 9px; padding: 8px 0; }
@@ -320,15 +321,28 @@ kbd { margin-left: 4px; padding: 1px 4px; border: 1px solid currentColor; border
 .enemy-name strong { font-size: 13px; }
 .enemy-name span, .enemy-stats { color: var(--muted); font-size: 11px; }
 .enemy-detail { color: var(--ink); margin-top: 2px; font-size: 12px; }
-.report { padding: 8px 11px; font-size: 11px; color: var(--muted); }
-.report summary { cursor: pointer; font-weight: 700; color: var(--ink); }
-.report summary span { color: var(--muted); margin-left: 5px; font-weight: 400; }
+.report, .upgrade-panel { padding: 8px 11px; font-size: 11px; color: var(--muted); }
+.report summary, .upgrade-panel summary { cursor: pointer; font-weight: 700; color: var(--ink); }
+.report summary span, .upgrade-panel summary span { color: var(--muted); margin-left: 5px; font-weight: 400; }
 .report ul { padding: 6px 0 0 16px; max-height: 100px; overflow: auto; }
+.upgrade-panel > p { padding: 6px 0 2px; }
+.upgrade-list { list-style: none; margin-top: 6px; padding: 0; max-height: 220px; overflow-y: auto; }
+.upgrade-list li { display: grid; gap: 2px; padding: 6px 0; border-top: 1px solid var(--border); }
+.upgrade-list strong { color: var(--gold); font-size: 12px; }
 .dialog { padding: 0; width: min(440px, calc(100vw - 30px)); border: 1px solid #8e835f; border-radius: 5px; background: var(--panel); color: var(--ink); box-shadow: 0 12px 50px #090e09; }
 .dialog::backdrop { background: #11170ddd; }
 .dialog-content { display: grid; gap: 11px; padding: 19px; }
 .dialog-content > h2 { font-size: 21px; }
 .dialog-content > p { color: #d4d2b9; }
+.help-dialog { width: min(560px, calc(100vw - 24px)); }
+.help-dialog .dialog-content {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(100dvh - 36px);
+}
+.help-sections { display: grid; gap: 14px; overflow-y: auto; overscroll-behavior: contain; }
+.help-sections > section { display: grid; gap: 6px; }
+.help-sections h3 { margin: 0; color: var(--gold); font-size: 15px; }
+.help-sections p { color: #d4d2b9; }
 .rules { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .rules > div { background: #2c3629; border: 1px solid #465342; padding: 6px 8px; }
 .rules dt { color: var(--gold); font-weight: 800; }

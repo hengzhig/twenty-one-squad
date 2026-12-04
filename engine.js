@@ -54,18 +54,42 @@
     pierce: { icon: "ranger", name: "贯穿箭", detail: "游侠射击时，也对目标身后一格的敌人造成 1 点伤害。" },
     cleave: { icon: "warrior", name: "横扫", detail: "战士攻击时，也对自己身旁的其他敌人造成 1 点伤害。" },
     splash: { icon: "mage", name: "溅火", detail: "火球也对目标上下左右相邻的其他敌人造成 1 点伤害。" },
-    peek: { icon: "card", name: "看牌", detail: "每场一次，要牌前可以查看下一张牌。" },
+    peek: { icon: "card", tier: 1, name: "看牌", detail: "每场一次，要牌阶段可以查看下一张牌。" },
     wall: { icon: "shield", name: "撞墙", detail: "盾兵把敌人推向路障或棋盘边缘时，额外造成 1 点伤害。" },
     follow: { icon: "pair", name: "跟进", detail: "队友攻击本轮被盾兵推开的目标时，额外造成 1 点伤害。" },
     focus: { icon: "pair", name: "夹击", detail: "攻击本轮已被另一名队友击中的目标时，额外造成 1 点伤害。" },
     pierceDeep: { icon: "ranger", name: "重箭", detail: "贯穿箭对第二个目标造成 2 点伤害。" },
     cleaveDeep: { icon: "warrior", name: "重扫", detail: "横扫对身旁的额外目标造成 2 点伤害。" },
-    secondPeek: { icon: "card", name: "深谋", detail: "每场可以看牌两次。" },
-    light: { icon: "card", name: "轻装", detail: "恰好 16 点停牌时，一次移动最多走两格，可以转弯。" },
+    secondPeek: { icon: "card", tier: 2, name: "深谋", detail: "每场可以看牌两次。" },
+    doubleReveal: { icon: "card", tier: 3, name: "连看", detail: "每次看牌按顺序看到接下来两张。" },
+    refundPeek: { icon: "card", tier: 3, name: "留一手", detail: "看完牌后直接停牌，返还本次看牌机会。每场最多返还一次。" },
+    light: { icon: "card", tier: 1, name: "轻装", detail: "每场一次。16 点或以下停牌后，花一次行动走最多两格，可穿过队友，落脚格须为空格。" },
+    switchPlaces: { icon: "card", tier: 2, name: "换位", detail: "发动轻装时，可让上下左右相邻的两名队员交换站位。" },
+    longSwitch: { icon: "card", tier: 3, name: "隔格换位", detail: "同一行或列、中间隔着一个空格的两名队员也可换位。" },
+    secondLight: { icon: "card", tier: 3, name: "再用一次", detail: "每场可以发动轻装两次。" },
+    flank: { icon: "card", tier: 2, name: "绕背", detail: "发动轻装时，可穿过一名相邻敌人，落在它正后方的空格，再攻击它一次。" },
+    sideFlank: { icon: "card", tier: 3, name: "侧袭", detail: "绕背时也可落在敌人左右侧面的空格，再从那里攻击。" },
+    heavyFlank: { icon: "card", tier: 3, name: "重击", detail: "绕背后的攻击对主目标额外造成 1 点伤害。" },
     pair: { icon: "card", name: "对子", detail: "用两张同点数的牌停牌时，本轮第一次攻击的主目标多受 1 点伤害。" },
-    swap: { icon: "card", name: "换牌", detail: "每场一次，手里只有起手两张牌时，可以弃一张，再从牌顶补一张。" },
+    swap: { icon: "card", tier: 2, name: "换牌", detail: "每场一次，只有起手两张时，可以弃一张，再从牌堆顶补一张。也可以盲换。" },
+    secondSwap: { icon: "card", tier: 3, name: "再换一次", detail: "每场增加一次换牌机会。" },
+    chooseSwap: { icon: "card", tier: 3, name: "二选一换牌", detail: "换牌时不限手牌张数。选一张手牌，再看牌堆顶两张。可选一张换入，也可放弃，两者都耗用次数。" },
+    reserveLight: { icon: "card", supply: "light", name: "轻装补给", detail: "下一场可以额外使用一次轻装。" },
+    reservePeek: { icon: "card", supply: "peek", name: "看牌补给", detail: "下一场可以额外看牌一次。" },
+    reserveSwap: { icon: "card", supply: "swap", name: "换牌补给", detail: "下一场可以额外换牌一次。" },
+    ...Object.fromEntries(Object.entries(HEROES).map(([role, hero]) => [`reserve-${role}`, {
+      icon: role, supply: role, name: `${hero.name}整备`, detail: `下一场${hero.name}的第一次攻击伤害 +1。`,
+    }])),
   };
-  const TABLE_UPGRADES = ["peek", "light", "pair", "swap"];
+  const TABLE_ROOTS = ["light", "peek"];
+  const TABLE_BRANCHES = {
+    light: ["switchPlaces", "flank"],
+    switchPlaces: ["longSwitch", "secondLight"],
+    flank: ["sideFlank", "heavyFlank"],
+    peek: ["secondPeek", "swap"],
+    secondPeek: ["doubleReveal", "refundPeek"],
+    swap: ["secondSwap", "chooseSwap"],
+  };
 
   const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   const diagonalDirections = [...directions, [-1, -1], [1, -1], [1, 1], [-1, 1]];
@@ -112,7 +136,7 @@
   }
 
   function viewActionChances(state) {
-    if (state.phase !== "draw" || state.chancePreview !== "ready") return false;
+    if (state.phase !== "draw" || state.swapOffer || state.chancePreview !== "ready") return false;
     state.chancePreview = "visible";
     return true;
   }
@@ -122,9 +146,9 @@
   }
 
   function nextActionChances(state) {
-    if (state.phase !== "draw" || state.chancePreview !== "visible") return null;
+    if (state.phase !== "draw" || state.swapOffer || state.chancePreview !== "visible") return null;
     const pile = state.deck.length ? state.deck : state.discard;
-    const candidates = state.revealed ? [state.revealed] : pile;
+    const candidates = state.revealed.length ? state.revealed.slice(0, 1) : pile;
     const counts = [0, 0, 0];
     for (const card of candidates) {
       const actions = actionsFor(handValue([...state.hand, card]).total);
@@ -134,7 +158,7 @@
   }
 
   function lightReady(state) {
-    return has(state, "light") && handValue(state.hand).total === 16;
+    return state.phase === "act" && state.actions > 0 && state.lightUses > 0 && handValue(state.hand).total <= 16;
   }
 
   function pairReady(state) {
@@ -195,9 +219,18 @@
     state.outcome = "";
     state.effects = [];
     state.pairBonus = false;
+    state.revealed = [];
+    state.peekedSinceDraw = false;
+    state.swapOffer = null;
     state.chancePreview = "ready";
-    state.peekUses = Number(has(state, "peek")) + Number(has(state, "secondPeek"));
-    state.swapUses = Number(has(state, "swap"));
+    state.activeSupply = state.nextSupply;
+    state.nextSupply = null;
+    const supply = UPGRADES[state.activeSupply]?.supply;
+    state.supplyAttacker = HEROES[supply] ? supply : null;
+    state.lightUses = Number(has(state, "light")) + Number(has(state, "secondLight")) + Number(supply === "light");
+    state.peekUses = Number(has(state, "peek")) + Number(has(state, "secondPeek")) + Number(supply === "peek");
+    state.peekRefund = has(state, "refundPeek");
+    state.swapUses = Number(has(state, "swap")) + Number(has(state, "secondSwap")) + Number(supply === "swap");
     log(state, `抵达 ${stage.code} ${stage.name}。`);
   }
 
@@ -315,14 +348,15 @@
     return intents;
   }
 
-  function ensureDeck(state) {
-    if (state.deck.length) return;
-    state.deck = shuffle(state.discard.splice(0), state.random);
+  function ensureDeck(state, minimum = 1) {
+    if (state.deck.length >= minimum || !state.discard.length) return;
+    state.deck = [...shuffle(state.discard.splice(0), state.random), ...state.deck];
   }
 
   function takeTopCard(state) {
     ensureDeck(state);
-    state.revealed = null;
+    state.revealed.shift();
+    state.peekedSinceDraw = false;
     hideActionChances(state);
     return state.deck.pop();
   }
@@ -336,7 +370,7 @@
     state.actions = 0;
     state.awarded = 0;
     state.outcome = "";
-    state.revealed = null;
+    state.revealed = [];
     state.pairBonus = false;
     state.enemies.forEach((enemy) => {
       enemy.hitBy = new Set();
@@ -348,8 +382,13 @@
   }
 
   function hit(state) {
-    if (state.phase !== "draw") return false;
+    if (state.phase !== "draw" || state.swapOffer) return false;
     state.hand.push(takeTopCard(state));
+    settleDraw(state);
+    return true;
+  }
+
+  function settleDraw(state) {
     const { total } = handValue(state.hand);
     if (total > 21) {
       state.phase = "enemy";
@@ -358,12 +397,16 @@
     } else if (total === 21) {
       stand(state);
     }
-    return true;
   }
 
   function stand(state) {
-    if (state.phase !== "draw") return false;
+    if (state.phase !== "draw" || state.swapOffer) return false;
     const { total } = handValue(state.hand);
+    if (state.peekRefund && state.peekedSinceDraw) {
+      state.peekUses += 1;
+      state.peekRefund = false;
+      log(state, "留一手返还了一次看牌机会。");
+    }
     state.awarded = actionsFor(total);
     state.actions = state.awarded;
     state.pairBonus = pairReady(state);
@@ -375,25 +418,50 @@
   }
 
   function peek(state) {
-    if (state.phase !== "draw" || state.peekUses === 0 || state.revealed) return false;
-    ensureDeck(state);
-    state.revealed = state.deck.at(-1);
+    if (state.phase !== "draw" || state.swapOffer || !state.peekUses || state.revealed.length) return false;
+    const count = has(state, "doubleReveal") ? 2 : 1;
+    ensureDeck(state, count);
+    state.revealed = state.deck.slice(-count).reverse();
     state.peekUses -= 1;
+    state.peekedSinceDraw = true;
     return true;
   }
 
   function canSwap(state) {
-    return state.phase === "draw" && state.swapUses > 0 && state.hand.length === 2;
+    return state.phase === "draw" && !state.swapOffer && state.swapUses > 0
+      && (state.hand.length === 2 || has(state, "chooseSwap"));
   }
 
   function swapCard(state, index) {
-    if (!canSwap(state) || (index !== 0 && index !== 1)) return false;
+    if (!canSwap(state) || !Number.isInteger(index) || !state.hand[index]) return false;
+    state.swapUses -= 1;
+    if (has(state, "chooseSwap")) {
+      ensureDeck(state, 2);
+      state.swapOffer = { index, cards: state.deck.slice(-2).reverse() };
+      return true;
+    }
     const replacement = takeTopCard(state);
     state.discard.push(state.hand[index]);
     state.hand[index] = replacement;
-    state.swapUses -= 1;
     log(state, "换掉了一张起手牌。");
-    if (handValue(state.hand).total === 21) stand(state);
+    settleDraw(state);
+    return true;
+  }
+
+  function resolveSwap(state, choice) {
+    const offer = state.swapOffer;
+    if (state.phase !== "draw" || !offer || (choice !== null && (!Number.isInteger(choice) || !offer.cards[choice]))) return false;
+    state.swapOffer = null;
+    if (choice === null) {
+      state.revealed = offer.cards;
+      log(state, "放弃换牌，保留原手牌。");
+      return true;
+    }
+    const candidates = offer.cards.map(() => takeTopCard(state));
+    state.discard.push(state.hand[offer.index], ...candidates.filter((_, index) => index !== choice));
+    state.hand[offer.index] = candidates[choice];
+    log(state, "选了一张牌换入手牌。");
+    settleDraw(state);
     return true;
   }
 
@@ -405,13 +473,6 @@
   function targetsFor(state, hero) {
     if (state.phase !== "act" || !hero || hero.hp <= 0) return { moves: [], attacks: [] };
     const moves = openNeighbors(state, hero);
-    if (lightReady(state)) {
-      for (const point of moves.slice()) {
-        for (const next of openNeighbors(state, point)) {
-          if (!moves.some((move) => distance(move, next) === 0)) moves.push(next);
-        }
-      }
-    }
     const { range, diagonal } = HEROES[hero.type];
     const attackDirections = diagonal ? diagonalDirections : directions;
     const attacks = attackDirections.flatMap(([dx, dy]) => {
@@ -420,6 +481,44 @@
       return state.enemies.includes(target) ? [target] : [];
     });
     return { moves, attacks };
+  }
+
+  function lightOptions(state, hero) {
+    const moves = [];
+    const swaps = [];
+    const flanks = [];
+    if (!hero?.hp || !lightReady(state)) return { moves, swaps, flanks };
+    const canSwitch = has(state, "switchPlaces");
+    const longSwitch = has(state, "longSwitch");
+    const canFlank = has(state, "flank");
+    const sideFlank = has(state, "sideFlank");
+    const visited = new Set();
+    for (const [dx, dy] of directions) {
+      const step = { x: hero.x + dx, y: hero.y + dy };
+      if (blocked(state, step.x, step.y)) continue;
+      const unit = occupant(state, step.x, step.y);
+      const ally = state.heroes.includes(unit);
+      if (!unit || ally) {
+        const reachable = openNeighbors(state, step);
+        if (!unit) reachable.push(step);
+        for (const point of reachable) {
+          const index = key(point.x, point.y);
+          if (visited.has(index)) continue;
+          visited.add(index);
+          moves.push(point);
+        }
+        if (canSwitch && ally) swaps.push(unit);
+        if (longSwitch && !unit) {
+          const farther = occupant(state, hero.x + 2 * dx, hero.y + 2 * dy);
+          if (state.heroes.includes(farther)) swaps.push(farther);
+        }
+      } else if (canFlank) {
+        const landing = openNeighbors(state, unit).filter((point) =>
+          sideFlank || (point.x === step.x + dx && point.y === step.y + dy));
+        if (landing.length) flanks.push({ enemy: unit, landing });
+      }
+    }
+    return { moves, swaps, flanks };
   }
 
   function attackEffect(state, source, target, projectile, ally) {
@@ -447,13 +546,17 @@
     log(state, enemy.hp ? `${MONSTERS[enemy.type].name}受到 ${amount} 点伤害。` : `${HEROES[hero.type].name}击倒${MONSTERS[enemy.type].name}。`);
   }
 
-  function attack(state, hero, enemy) {
+  function attack(state, hero, enemy, bonus = 0) {
     const effect = attackEffect(state, hero, enemy, HEROES[hero.type].projectile ?? null, true);
     const dx = Math.sign(enemy.x - hero.x);
     const dy = Math.sign(enemy.y - hero.y);
     const x = enemy.x + dx;
     const y = enemy.y + dy;
-    let damage = HEROES[hero.type].damage;
+    let damage = HEROES[hero.type].damage + bonus;
+    if (state.supplyAttacker === hero.type) {
+      damage += 1;
+      state.supplyAttacker = null;
+    }
     if (state.pairBonus) {
       damage += 1;
       state.pairBonus = false;
@@ -497,15 +600,21 @@
       pierce: ["pierceDeep", "focus"],
       cleave: ["cleaveDeep", "focus"],
       splash: [...roles.filter((id) => id !== "splash"), "focus"],
-      peek: [...roles, "secondPeek"],
     };
-    const table = TABLE_UPGRADES.filter((id) => !has(state, id));
-    const tableReward = table.length ? table.splice(Math.floor(state.random() * table.length), 1) : [];
-    const preferred = followUps[state.upgrades.at(-1)] ?? roles;
+    const lastRole = state.upgrades.filter((id) => UPGRADES[id].icon !== "card").at(-1);
+    const preferred = followUps[lastRole] ?? roles;
     const unlocked = state.upgrades.flatMap((id) => followUps[id] ?? []);
-    return [...new Set([...preferred, ...tableReward, ...roles, ...unlocked, ...table])]
-      .filter((id) => !has(state, id))
-      .slice(0, 3);
+    const squad = [...new Set([...preferred, ...roles, ...unlocked])]
+      .filter((id) => !has(state, id));
+    const supplies = state.heroes.map((hero) => `reserve-${hero.type}`);
+    const table = [...new Set([...TABLE_ROOTS, ...state.upgrades.flatMap((id) => TABLE_BRANCHES[id] ?? [])])]
+      .filter((id) => !has(state, id));
+    if (table.length > 2) shuffle(table, state.random);
+    if (table.length < 2) {
+      const supply = has(state, "light") ? "reserveLight" : "reservePeek";
+      table.push(...["pair", supply, "reserveSwap"].filter((id) => !has(state, id)));
+    }
+    return [...[...squad, ...supplies].slice(0, 2), ...table.slice(0, 2)];
   }
 
   function finishBattle(state) {
@@ -513,7 +622,8 @@
     state.actions = 0;
     state.intents = [];
     state.reinforcement = null;
-    state.phase = state.stage === STAGES.length - 1 ? "won" : stage.chapterEnd ? "chapterClear" : "reward";
+    state.swapOffer = null;
+    state.phase = state.stage === STAGES.length - 1 ? "won" : "reward";
     state.rewardChoices = state.phase === "reward" ? rewardChoices(state) : [];
     log(state, `攻下 ${stage.code} ${stage.name}。`);
   }
@@ -547,13 +657,38 @@
     } else {
       return false;
     }
+    spendAction(state);
+    return true;
+  }
+
+  function actLight(state, heroId, x, y, enemyId) {
+    const hero = state.heroes.find(({ id }) => id === heroId);
+    const { moves, swaps, flanks } = lightOptions(state, hero);
+    const matches = (point) => point.x === x && point.y === y;
+    const flank = flanks.find(({ enemy, landing }) => enemy.id === enemyId && landing.some(matches));
+    const ally = swaps.find(matches);
+    if (enemyId ? !flank : !ally && !moves.some(matches)) return false;
+    state.effects = [];
+    state.lightUses -= 1;
+    if (ally) {
+      Object.assign(ally, position(hero));
+      log(state, `${HEROES[hero.type].name}与${HEROES[ally.type].name}交换了站位。`);
+    } else {
+      log(state, `${HEROES[hero.type].name}发动轻装，移动到 ${positionName(x, y)}。`);
+    }
+    Object.assign(hero, { x, y });
+    if (flank) attack(state, hero, flank.enemy, Number(has(state, "heavyFlank")));
+    spendAction(state);
+    return true;
+  }
+
+  function spendAction(state) {
     state.actions -= 1;
     if (!living(state.enemies).length) {
       finishBattle(state);
     } else if (state.actions === 0) {
       state.phase = "enemy";
     }
-    return true;
   }
 
   function endTurn(state) {
@@ -629,9 +764,15 @@
 
   function chooseUpgrade(state, id) {
     if (state.phase !== "reward" || !state.rewardChoices.includes(id)) return false;
-    state.upgrades.push(id);
+    if (UPGRADES[id].supply) state.nextSupply = id;
+    else state.upgrades.push(id);
     log(state, `获得升级「${UPGRADES[id].name}」。`);
-    advanceStage(state);
+    if (STAGES[state.stage].chapterEnd) {
+      state.rewardChoices = [];
+      state.phase = "chapterClear";
+    } else {
+      advanceStage(state);
+    }
     return true;
   }
 
@@ -682,8 +823,8 @@
   }
 
   globalThis.SquadEngine = {
-    SIZE, HEROES, MONSTERS, CHAPTERS, STAGES, UPGRADES, key, positionName, occupant, handValue, rankName, actionsFor,
-    viewActionChances, nextActionChances, lightReady, pairReady, createRun, canDeploy, deploy, beginBattle, startRound, hit, stand, peek, canSwap, swapCard,
+    SIZE, HEROES, MONSTERS, CHAPTERS, STAGES, UPGRADES, TABLE_BRANCHES, key, positionName, occupant, handValue, rankName, actionsFor,
+    viewActionChances, nextActionChances, lightReady, lightOptions, actLight, pairReady, createRun, canDeploy, deploy, beginBattle, startRound, hit, stand, peek, canSwap, swapCard, resolveSwap,
     targetsFor, shieldFacing, act, endTurn, resolveEnemies, chooseUpgrade, continueChapter, restoreSquad, canClearEnemies, clearEnemies,
   };
 }());
