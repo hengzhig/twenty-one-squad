@@ -6,10 +6,12 @@
   const byId = (id) => document.getElementById(id);
   const control = byId("control");
   const squad = byId("squad");
+  const enemyPanel = byId("enemies");
   const report = byId("report");
   const board = byId("board");
   const flash = byId("hit-flash");
-  const stageNumbers = ["第一战", "第二战", "最终战"];
+  const developerButton = byId("developer-button");
+  const developerClearButton = byId("developer-clear-button");
   const defaultRoles = ["shield", "ranger"];
   let roles = defaultRoles.slice();
   let state = null;
@@ -47,24 +49,30 @@
     return `<button type="button" class="${style}" data-action="${action}"${disabled ? " disabled" : ""}>${label}</button>`;
   }
 
-  function renderRoute(stage) {
-    byId("route").innerHTML = E.STAGES.map((entry, i) => `<li class="${i < stage ? "done" : i === stage ? "current" : ""}"${i === stage ? ' aria-current="step"' : ""}>
-      <span class="route-node">${i < stage ? "✓" : String(i + 1).padStart(2, "0")}</span><span>${entry.name}</span>
+  function renderRoute(chapter) {
+    byId("route").innerHTML = E.CHAPTERS.map((entry, i) => `<li class="${i < chapter ? "done" : i === chapter ? "current" : ""}"${i === chapter ? ' aria-current="step"' : ""}>
+      <span class="route-node">${i < chapter ? "✓" : String(i + 1).padStart(2, "0")}</span><span>${entry.name}</span>
     </li>`).join("");
   }
 
+  function directionArrow(x, y) {
+    return x > 0 ? "→" : x < 0 ? "←" : y > 0 ? "↓" : "↑";
+  }
+
   function intentLabel(boardState, intent) {
+    if (intent.kind === "spawn") return `${E.MONSTERS[intent.type].name}援兵将在本轮入场`;
     const owner = boardState.enemies.find(({ id }) => id === intent.id);
     if (intent.kind === "attack") {
-      const enemy = E.MONSTERS[owner.type];
-      return `${enemy.name}${enemy.verb}，${enemy.damage} 点伤害`;
+      return `${E.MONSTERS[owner.type].name}${intent.verb}，${intent.damage} 点伤害`;
     }
     return `${E.MONSTERS[owner.type].name}将移动到这里`;
   }
 
   function renderBoard(boardState) {
     const roundActive = state && ["draw", "act", "enemy"].includes(state.phase);
-    const intents = roundActive ? state.intents.filter((intent) => state.enemies.some((enemy) => enemy.id === intent.id && enemy.hp)) : [];
+    const intents = roundActive ? state.intents.filter((intent) =>
+      intent.kind === "spawn" || state.enemies.some((enemy) => enemy.id === intent.id && enemy.hp)) : [];
+    byId("reinforcement-legend").hidden = !intents.some((intent) => intent.kind === "spawn");
     const active = state?.heroes.find((hero) => hero.id === selected && hero.hp);
     const positioning = state?.phase === "deploy";
     const { moves, attacks } = E.targetsFor(boardState, state ? active : null);
@@ -74,25 +82,28 @@
       const unit = E.occupant(boardState, x, y);
       const wall = boardState.walls.has(index);
       const markers = intents.filter((intent) => intent.cells.some((cell) => cell.x === x && cell.y === y));
-      const danger = markers.filter((intent) => intent.kind === "attack").reduce((sum, intent) => {
-        const owner = boardState.enemies.find(({ id }) => id === intent.id);
-        return sum + E.MONSTERS[owner.type].damage;
-      }, 0);
+      const danger = markers.filter((intent) => intent.kind === "attack").reduce((sum, intent) => sum + intent.damage, 0);
+      const fire = markers.some((intent) => intent.style === "fire");
       const advance = markers.find((intent) => intent.kind === "move");
+      const reinforcement = markers.some((intent) => intent.kind === "spawn");
       const reachable = moves.some((cell) => cell.x === x && cell.y === y);
       const deployable = positioning && E.canDeploy(boardState, x, y);
       const attackable = attacks.includes(unit);
       const ally = Boolean(unit && E.HEROES[unit.type]);
       const meta = unit && (E.HEROES[unit.type] ?? E.MONSTERS[unit.type]);
-      const attacking = unit && intents.some((intent) => intent.id === unit.id && intent.kind === "attack");
+      const plannedAttacks = unit ? intents.filter((intent) => intent.id === unit.id && intent.kind === "attack") : [];
+      const shield = (positioning || roundActive) && unit && !ally ? E.shieldFacing(boardState, unit) : null;
+      const exposed = roundActive && unit?.type === "warden" && unit.exposedRound === boardState.round;
       tile.className = [
         "tile", `ground-${(index * 7 + y * 2) % 4}`, wall && "wall",
-        danger && "danger", advance && "advance-mark", reachable && "reachable", deployable && "deployable",
+        danger && "danger", fire && "fire-mark", advance && "advance-mark", reinforcement && "reinforcement-mark",
+        reachable && "reachable", deployable && "deployable",
         attackable && "attackable", ally && selected === unit.id && (positioning || state?.phase === "act") && "selected",
       ].filter(Boolean).join(" ");
       const label = [
         E.positionName(x, y), wall && "路障", meta && `${meta.name}，生命 ${unit.hp}/${meta.hp}`,
-        attacking && `准备攻击，${meta.damage} 点伤害`,
+        ...plannedAttacks.map((intent) => `准备${intent.verb}，${intent.damage} 点伤害`),
+        shield && `盾朝 ${directionArrow(shield.x, shield.y)}`, exposed && "盾已放下",
         deployable && "可以布阵", reachable && "可以移动", attackable && "可以攻击", ...markers.map((intent) => intentLabel(boardState, intent)),
       ].filter(Boolean).join(" · ");
       tile.title = label;
@@ -101,24 +112,33 @@
       decoration.className = "grain";
       decoration.setAttribute("aria-hidden", "true");
       tile.replaceChildren(decoration);
-      if (danger || advance || reachable || deployable) {
+      if (danger || reinforcement || advance || reachable || deployable) {
         const indicator = document.createElement("span");
         indicator.className = "indicator";
         indicator.setAttribute("aria-hidden", "true");
         if (danger) {
           indicator.textContent = String(danger);
+        } else if (reinforcement) {
+          indicator.textContent = "援";
         } else if (advance) {
           const owner = boardState.enemies.find(({ id }) => id === advance.id);
-          indicator.textContent = x > owner.x ? "→" : x < owner.x ? "←" : y > owner.y ? "↓" : "↑";
+          indicator.textContent = directionArrow(x - owner.x, y - owner.y);
         } else {
           indicator.textContent = "·";
         }
         tile.append(indicator);
       }
-      if (attacking) {
+      if (plannedAttacks.length) {
         const badge = document.createElement("span");
         badge.className = "attack-power";
-        badge.textContent = `攻 ${meta.damage}`;
+        badge.textContent = plannedAttacks.length > 1 ? `火 ×${plannedAttacks.length}` : `攻 ${plannedAttacks[0].damage}`;
+        badge.setAttribute("aria-hidden", "true");
+        tile.append(badge);
+      }
+      if (shield || exposed) {
+        const badge = document.createElement("span");
+        badge.className = "shield-state";
+        badge.textContent = shield ? `盾 ${directionArrow(shield.x, shield.y)}` : "破绽";
         badge.setAttribute("aria-hidden", "true");
         tile.append(badge);
       }
@@ -180,18 +200,15 @@
     return "很高";
   }
 
-  function riskMarkup() {
-    const { counts, total } = E.drawRisk(state);
-    if (!total) return "";
-    const tiers = [[1, "1 步"], [2, "2 步"], [3, "3 步"], [0, "爆牌"]];
-    return `<div class="risk-panel" aria-label="要牌风险">
+  function actionChanceMarkup() {
+    const chances = E.nextActionChances(state);
+    if (!chances?.total) return "";
+    const { counts, total } = chances;
+    return `<div class="chance-panel" aria-label="下一张牌能带来的行动次数">
       <p>下一张牌 · 大致机会</p>
-      <div class="risk-grid">${tiers.map(([index, label]) => {
-        const chance = likelihoodLabel(counts[index], total);
-        return `<div class="risk-result ${index === 0 && counts[index] > 0 ? "risk-bust" : ""}">
-          <span>${label}</span><strong>${chance}</strong>
-        </div>`;
-      }).join("")}</div>
+      <div class="chance-grid">${counts.map((count, index) => `<div class="chance-result">
+        <span>${index + 1} 步</span><strong>${likelihoodLabel(count, total)}</strong>
+      </div>`).join("")}</div>
     </div>`;
   }
 
@@ -210,6 +227,7 @@
     const showSwap = drawing && state.upgrades.includes("swap");
     const swappable = choosingSwap && E.canSwap(state);
     const showPeek = drawing && state.upgrades.includes("peek");
+    const canViewChances = state.chancePreview === "ready";
     const status = drawing ? "等待停牌" : acting ? `剩余 ${state.actions} 步` : bust ? "爆牌 · 0 步" : "小队行动结束";
     control.innerHTML = `
       <div class="section-heading"><h2>本轮手牌</h2><span class="count-label ${bust ? "busted" : ""}" role="status">${status}</span></div>
@@ -220,13 +238,14 @@
         </div>
       </div>
       <div class="tier-table" aria-label="停牌与行动次数">${tiers(E.actionsFor(total))}</div>
-      ${drawing ? riskMarkup() : ""}
+      ${drawing ? actionChanceMarkup() : ""}
       ${tableBonuses(drawing, acting)}
       ${drawing ? `<div class="button-row">${button("hit", "要牌 <kbd>H</kbd>")}${button("stand", "停牌 <kbd>S</kbd>", "primary")}</div>` : ""}
       ${acting ? button("end", "结束行动", "secondary wide") : ""}
       ${state.phase === "enemy" ? '<p class="phase-note" role="status">敌人正在按预告行动…</p>' : ""}
       ${state.phase === "between" ? button("next", "下一回合 <span aria-hidden='true'>→</span>", "primary wide") : ""}
-      ${showPeek || showSwap ? `<div class="peek-row">
+      ${drawing ? `<div class="peek-row">
+        ${button("chances", canViewChances ? "查看机会 · 余 1 次" : "机会已查看", "quiet", !canViewChances)}
         ${showPeek ? button("peek", `看牌 · 余 ${state.peekUses} 次`, "quiet", !state.peekUses || Boolean(state.revealed)) : ""}
         ${showSwap ? button("swap-mode", swappable ? "取消换牌" : `换牌 · 余 ${state.swapUses} 次`, "quiet", !E.canSwap(state)) : ""}
         ${state.revealed ? `<span class="peek-result">下一张 ${E.rankName(state.revealed.rank)}${state.revealed.suit}</span>` : ""}
@@ -238,7 +257,7 @@
 
   function rewardPanel() {
     control.innerHTML = `
-      <div class="section-heading"><h2>战后升级</h2><span class="count-label">三选一</span></div>
+      <div class="section-heading"><h2>战后升级</h2><span class="count-label">${state.rewardChoices.length} 选 1</span></div>
       <p class="section-copy">选一项带入下一战。每位队员回复 2 点生命。</p>
       <div class="roster">${state.rewardChoices.map((id) => `<button type="button" class="role-option reward-option" data-action="upgrade:${id}">
         <span class="portrait" data-art="${E.UPGRADES[id].icon}"></span>
@@ -253,8 +272,17 @@
     const won = state.phase === "won";
     control.innerHTML = `
       <div class="section-heading"><h2>${won ? "征程胜利" : "小队落败"}</h2></div>
-      <p class="section-copy">${won ? "荒原领主已被击倒，小队赢下了全部三场战斗。" : `小队在${E.STAGES[state.stage].name}倒下了。`}</p>
+      <p class="section-copy">${won ? "烬王已被击倒，小队赢下了三大关的九场战斗。" : `小队在 ${E.STAGES[state.stage].code} ${E.STAGES[state.stage].name} 倒下了。`}</p>
       ${button("roster", "重新编队 <span aria-hidden='true'>→</span>", "primary wide")}
+    `;
+  }
+
+  function chapterPanel(stage) {
+    const next = E.STAGES[state.stage + 1];
+    control.innerHTML = `
+      <div class="section-heading"><h2>${E.CHAPTERS[stage.chapter].name}已通关</h2></div>
+      <p class="section-copy">下一场是 ${next.code} ${next.name}。出发时每位队员回复 2 点生命。</p>
+      ${button("chapter", `进入${E.CHAPTERS[next.chapter].name}`, "primary wide")}
     `;
   }
 
@@ -278,16 +306,48 @@
       <ul>${state.history.slice(1).map((message) => `<li>${message}</li>`).join("")}</ul></details>`;
   }
 
+  function renderEnemies(stage) {
+    enemyPanel.hidden = !state;
+    if (!state) return;
+    const roster = new Map();
+    for (const [type] of stage.enemies) roster.set(type, (roster.get(type) ?? 0) + 1);
+    const reinforcement = stage.reinforcement;
+    if (reinforcement && !roster.has(reinforcement.type)) roster.set(reinforcement.type, 0);
+
+    enemyPanel.innerHTML = `
+      <div class="section-heading"><h2>本关敌人</h2></div>
+      <ul class="enemy-list">${[...roster].map(([type, count]) => {
+        const monster = E.MONSTERS[type];
+        const numbers = [count > 1 ? `×${count}` : "", reinforcement?.type === type ? `第 ${reinforcement.round} 回合有援兵` : ""].filter(Boolean).join(" · ");
+        const attack = monster.range ? `${monster.verb} ${monster.damage} 点伤害 · 射程 ${monster.range} 格` : `每条${monster.verb} ${monster.damage} 点伤害`;
+        const shield = monster.shield ? "盾朝下、左或右，每轮随机。从盾面正前方打来时，伤害减 1。" : "";
+        const description = [shield, monster.detail].filter(Boolean).join("");
+        return `<li class="enemy-entry">
+          <span class="portrait" data-art="${type}"></span>
+          <div class="enemy-info">
+            <div class="enemy-name"><strong>${monster.name}</strong>${numbers ? `<span>${numbers}</span>` : ""}</div>
+            <p class="enemy-stats">${monster.hp} 格血 · ${attack}</p>
+            <p class="enemy-detail">${description}</p>
+          </div>
+        </li>`;
+      }).join("")}</ul>
+    `;
+    enemyPanel.querySelectorAll("[data-art]").forEach((slot) => slot.append(sprite(slot.dataset.art, "small-sprite")));
+  }
+
   function render() {
-    const stage = state?.stage ?? 0;
+    const stage = E.STAGES[state?.stage ?? 0];
     const preview = state ?? E.createRun(roles, () => 0.8);
-    renderRoute(state?.phase === "won" ? E.STAGES.length : stage);
-    byId("stage-number").textContent = stageNumbers[stage];
-    byId("stage-name").textContent = E.STAGES[stage].name;
+    document.body.dataset.chapter = String(stage.chapter + 1);
+    renderRoute(state?.phase === "won" ? E.CHAPTERS.length : stage.chapter);
+    byId("stage-number").textContent = stage.chapterEnd ? `${stage.code} · 首领战` : stage.code;
+    byId("stage-name").textContent = stage.name;
     byId("round-info").textContent = state?.round ? `第 ${state.round} 回合` : "5 × 5 棋盘";
     byId("reposition-legend").hidden = state?.phase !== "deploy";
     byId("combat-legend").hidden = state?.phase === "deploy";
     byId("reset-button").hidden = !state;
+    developerButton.disabled = !state || animating;
+    developerClearButton.disabled = !state || animating || !E.canClearEnemies(state);
     const hints = {
       deploy: "亮格可以布阵。点击棋盘或小队栏中的队员切换。",
       draw: "先看敌人的预告，再决定要牌还是停牌。",
@@ -295,7 +355,8 @@
       enemy: "敌人的攻击会命中仍站在危险格的小队成员。",
       between: "敌方行动已结算。",
       reward: "选择一项本局升级，继续前进。",
-      won: "三处据点已全部攻下。",
+      chapterClear: "整备小队，准备进入下一大关。",
+      won: `${E.CHAPTERS.map(({ name }) => name).join("、")}已全部攻下。`,
       lost: "小队的两名队员都已倒下。",
     };
     byId("board-hint").textContent = state ? hints[state.phase] : "配好两名队员，即可进入布阵。";
@@ -303,9 +364,11 @@
     if (!state) selectionPanel();
     else if (state.phase === "deploy") deploymentPanel();
     else if (state.phase === "reward") rewardPanel();
+    else if (state.phase === "chapterClear") chapterPanel(stage);
     else if (state.phase === "won" || state.phase === "lost") resultPanel();
     else combatPanel();
     renderSquad();
+    renderEnemies(stage);
   }
 
   function update() {
@@ -333,6 +396,8 @@
     const effects = run.effects.splice(0);
     if (effects.length) {
       animating = true;
+      developerButton.disabled = true;
+      developerClearButton.disabled = true;
       try {
         await playAttacks(board, tiles, flash, effects, () => state === run);
       } finally {
@@ -386,6 +451,7 @@
       case "battle": E.beginBattle(state); break;
       case "hit": E.hit(state); break;
       case "stand": E.stand(state); break;
+      case "chances": E.viewActionChances(state); break;
       case "peek": E.peek(state); break;
       case "swap-mode":
         if (E.canSwap(state)) choosingSwap = !choosingSwap;
@@ -398,6 +464,7 @@
         if (state.phase === "between") E.startRound(state);
         break;
       case "upgrade": E.chooseUpgrade(state, id); break;
+      case "chapter": E.continueChapter(state); break;
       case "roster": reset(); return;
       default: return;
     }
@@ -413,6 +480,17 @@
     squad.querySelector(`[data-hero="${selected}"]`)?.focus({ preventScroll: true });
   });
   byId("help-button").addEventListener("click", () => byId("help").showModal());
+  developerButton.addEventListener("click", () => {
+    if (!state || animating) return;
+    const wasLost = state.phase === "lost";
+    if (!E.restoreSquad(state)) return;
+    if (wasLost) update();
+    else render();
+  });
+  developerClearButton.addEventListener("click", () => {
+    if (!state || animating || !E.clearEnemies(state)) return;
+    update();
+  });
   byId("reset-button").addEventListener("click", () => byId("reset").showModal());
   byId("reset").addEventListener("close", () => {
     if (byId("reset").returnValue === "reset") reset();

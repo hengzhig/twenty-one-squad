@@ -8,9 +8,13 @@
     ranger: ["#6e9055", "#b8ca7a"],
     warrior: ["#ad5544", "#e68c65"],
     shield: ["#507f78", "#99c0ad"],
+    mage: ["#6e5186", "#c5a6d8"],
     claw: ["#a3453f", "#e08066"],
     horn: ["#ac6341", "#ebaa6c"],
     chief: ["#873c49", "#d97681"],
+    guard: ["#545b5e", "#b1a38b"],
+    warden: ["#494c59", "#b4aaa1"],
+    king: ["#ad3d35", "#f7a16b"],
   };
 
   function sprite(type, className = "") {
@@ -65,7 +69,7 @@
     }
 
     const [main, light] = palettes[type];
-    const monster = ["claw", "horn", "chief"].includes(type);
+    const monster = ["claw", "horn", "chief", "guard", "warden", "king"].includes(type);
     box(7, 28, 19, 2, monster ? "#4b3734" : "#404837");
     box(10, 27, 16, 1, monster ? "#4b3734" : "#404837");
     line(13, 19, 9, 27, ink, 2);
@@ -110,17 +114,34 @@
       box(21, 17, 8, 2, "#c79f58");
       box(23, 19, 2, 4, "#6e5641");
     }
-    if (type === "shield") {
+    if (["shield", "guard", "warden"].includes(type)) {
+      const rim = type === "shield" ? "#bea372" : "#b8b2a1";
       box(19, 11, 12, 10, ink);
       box(20, 21, 10, 3, ink);
       box(22, 24, 6, 2, ink);
-      box(20, 12, 10, 9, "#bea372");
-      box(21, 21, 8, 2, "#bea372");
-      box(23, 23, 4, 2, "#bea372");
+      box(20, 12, 10, 9, rim);
+      box(21, 21, 8, 2, rim);
+      box(23, 23, 4, 2, rim);
       box(21, 14, 8, 7, main);
       box(22, 21, 6, 1, main);
       box(24, 15, 2, 7, light);
       box(22, 17, 6, 2, light);
+    }
+    if (type === "mage") {
+      box(5, 5, 16, 2, ink);
+      box(8, 3, 10, 2, ink);
+      box(11, 0, 5, 3, ink);
+      box(6, 5, 14, 1, main);
+      box(9, 3, 8, 2, main);
+      box(12, 1, 4, 2, main);
+      box(12, 1, 2, 1, light);
+      box(10, 4, 7, 1, "#e5bd76");
+      line(21, 28, 25, 8, ink, 2);
+      line(22, 27, 25, 9, "#b68860");
+      box(23, 5, 6, 5, ink);
+      box(24, 4, 4, 2, "#ec8c55");
+      box(24, 6, 4, 3, "#ee8243");
+      box(25, 5, 2, 2, "#ffe187");
     }
     if (monster) {
       box(9, 8, 2, 2, ink);
@@ -152,6 +173,32 @@
       box(23, 11, 7, 2, "#747d72");
       box(10, 14, 7, 2, main);
     }
+    if (type === "guard" || type === "warden") {
+      box(6, 4, 14, 3, ink);
+      box(8, 3, 10, 2, main);
+      box(8, 5, 10, 1, light);
+      box(11, 6, 1, 4, main);
+      box(14, 6, 1, 4, main);
+    }
+    if (type === "warden") {
+      line(8, 5, 5, 0, "#eee0bf", 2);
+      line(17, 5, 21, 0, "#eee0bf", 2);
+      box(20, 11, 11, 3, "#e5ba77");
+      box(24, 15, 2, 7, "#e5ba77");
+    }
+    if (type === "king") {
+      box(8, 2, 11, 3, "#d99448");
+      box(8, 0, 3, 3, "#f7c96d");
+      box(16, 0, 3, 3, "#f7c96d");
+      box(12, 1, 3, 3, "#f7c96d");
+      box(12, 3, 2, 2, "#fce894");
+      line(12, 15, 7, 24, main, 2);
+      line(17, 14, 22, 24, main, 2);
+      line(23, 26, 26, 7, ink, 2);
+      line(24, 25, 27, 8, "#d99448");
+      box(24, 5, 7, 5, "#ee7949");
+      box(26, 4, 3, 4, "#ffe187");
+    }
     return canvas;
   }
 
@@ -174,25 +221,37 @@
     return { x: dx / length, y: dy / length };
   }
 
-  async function flyArrow(board, from, to, ally) {
+  async function flyProjectile(board, from, to, kind, ally) {
     const bounds = board.getBoundingClientRect();
-    const arrow = document.createElement("span");
-    arrow.className = `projectile${ally ? "" : " hostile-projectile"}`;
-    arrow.setAttribute("aria-hidden", "true");
-    arrow.style.left = `${from.x - bounds.left}px`;
-    arrow.style.top = `${from.y - bounds.top}px`;
+    const projectile = document.createElement("span");
+    projectile.className = `projectile ${kind}${ally ? "" : " hostile-projectile"}`;
+    projectile.setAttribute("aria-hidden", "true");
+    projectile.style.left = `${from.x - bounds.left}px`;
+    projectile.style.top = `${from.y - bounds.top}px`;
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const angle = Math.atan2(dy, dx);
     const rotation = `translate(-50%, -50%) rotate(${angle}rad)`;
-    board.append(arrow);
+    board.append(projectile);
     try {
-      await tween(arrow, [
+      await tween(projectile, [
         { transform: rotation, opacity: .8 },
         { transform: `${offset(dx, dy)} ${rotation}`, opacity: 1 },
       ], Math.min(290, 115 + Math.hypot(dx, dy) * .55));
     } finally {
-      arrow.remove();
+      projectile.remove();
+    }
+  }
+
+  async function showFlame(tile) {
+    const flame = document.createElement("span");
+    flame.className = "flame-burst";
+    flame.setAttribute("aria-hidden", "true");
+    tile.append(flame);
+    try {
+      await tween(flame, [{ opacity: 0 }, { opacity: .8, offset: .36 }, { opacity: 0 }], 205);
+    } finally {
+      flame.remove();
     }
   }
 
@@ -206,8 +265,10 @@
       const from = tileCenter(source);
       const to = tileCenter(cell(effect.to));
       let lunge = Promise.resolve();
-      if (effect.ranged) {
-        await flyArrow(board, from, to, effect.ally);
+      if (effect.fireCells) {
+        await Promise.all(effect.fireCells.map((point) => showFlame(cell(point))));
+      } else if (effect.projectile) {
+        await flyProjectile(board, from, to, effect.projectile, effect.ally);
       } else {
         const facing = direction(from, to);
         const reach = from.width * .19;

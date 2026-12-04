@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191e19">
-  <title>二十一小队 · v0.02</title>
+  <title>二十一小队 · v0.03</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="engine.js"></script>
   <script defer src="art.js"></script>
@@ -18,11 +18,13 @@
         <span class="mark" aria-hidden="true">21</span>
         <div>
           <div class="game-title">二十一小队</div>
-          <div class="wordmark">TWENTY-ONE SQUAD · v0.02</div>
+          <div class="wordmark">TWENTY-ONE SQUAD · v0.03</div>
         </div>
       </div>
       <nav class="utility" aria-label="游戏菜单">
         <button id="help-button" class="quiet" type="button">玩法</button>
+        <button id="developer-button" class="quiet" type="button" title="回满全队生命" disabled>开发者</button>
+        <button id="developer-clear-button" class="quiet" type="button" title="清空本关敌人" disabled>开发者2</button>
         <button id="reset-button" class="quiet" type="button" hidden>重新编队</button>
       </nav>
     </header>
@@ -33,7 +35,7 @@
         <section class="arena panel" aria-labelledby="stage-name">
           <div class="arena-heading">
             <div>
-              <p class="eyebrow" id="stage-number">第一战</p>
+              <p class="eyebrow" id="stage-number">1-1</p>
               <h1 id="stage-name">风蚀前哨</h1>
             </div>
             <div class="round-info" id="round-info">5 × 5 棋盘</div>
@@ -51,6 +53,7 @@
               <span><i class="swatch threat"></i>攻击预告（伤害）</span>
               <span><i class="swatch advance"></i>敌人移动</span>
               <span><i class="swatch available"></i>可移动</span>
+              <span id="reinforcement-legend" hidden><i class="swatch reinforcement"></i>援兵入场</span>
             </div>
             <p id="board-hint">配置小队后进入战斗。</p>
           </div>
@@ -59,6 +62,7 @@
         <aside class="side" aria-label="小队与指令">
           <section id="control" class="panel control" aria-label="指挥面板"></section>
           <section id="squad" class="panel squad" aria-label="小队状态" hidden></section>
+          <section id="enemies" class="panel enemy-panel" aria-label="本关敌人" hidden></section>
           <section id="report" class="panel report" aria-label="战报" hidden></section>
         </aside>
       </div>
@@ -68,15 +72,15 @@
   <dialog id="help" class="dialog">
     <div class="dialog-content">
       <h2>玩法</h2>
-      <p>从三名角色中选两人，打完三场战斗。每场开打前可在后两排布阵。红色预告格上的数字是预计伤害。要牌前可以看看下一张牌大概会带来几步，以及爆牌的风险。</p>
+      <p>从四名角色中选两人，挑战三个大关，每关三场。每场开打前可在后两排布阵。红格上的数字是预计伤害。每场可用一次「查看机会」，了解当前手牌再抽一张的大致结果。</p>
       <dl class="rules">
         <div><dt>16 或以下</dt><dd>一次行动</dd></div>
         <div><dt>17–20</dt><dd>两次行动</dd></div>
         <div><dt>21</dt><dd>自动停牌，三次行动</dd></div>
         <div><dt>超过 21</dt><dd>爆牌，立即轮到敌人</dd></div>
       </dl>
-      <p>一次行动可让任一队员走一格或攻击。游侠沿直线射击，路障和其他棋子会挡住基础攻击。A 计为 1 或 11，J、Q、K 计为 10。</p>
-      <p>前两场获胜后可三选一升级。前往下一场时，每名队员回复 2 点生命，倒下的队员也会以 2 点生命重新入场。</p>
+      <p>一次行动可让任一队员走一格或攻击。游侠沿横竖方向射击，法师也能沿斜线攻击，两者射程都是三格。路障和其他棋子会挡住基础攻击。A 计为 1 或 11，J、Q、K 计为 10。</p>
+      <p>每个大关的前两场获胜后可选一项升级。前往下一场时，每名队员回复 2 点生命，倒下的队员也会以 2 点生命重新入场。</p>
       <form method="dialog"><button class="primary" type="submit">返回棋盘</button></form>
     </div>
   </dialog>

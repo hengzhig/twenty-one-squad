@@ -3,24 +3,57 @@
 
   const SIZE = 5;
   const HEROES = {
-    ranger: { name: "游侠", hp: 4, damage: 1, range: 3, gear: "长弓", detail: "沿直线射击，射程 3 格", upgrade: "pierce" },
+    ranger: { name: "游侠", hp: 4, damage: 1, range: 3, projectile: "arrow", gear: "长弓", detail: "沿直线射击，射程 3 格", upgrade: "pierce" },
     warrior: { name: "战士", hp: 4, damage: 2, range: 1, gear: "长剑", detail: "近身攻击，造成 2 点伤害", upgrade: "cleave" },
     shield: { name: "盾兵", hp: 6, damage: 1, range: 1, gear: "塔盾", detail: "拥有 6 点生命，适合站在前方", upgrade: "shove" },
+    mage: { name: "法师", hp: 2, damage: 1, range: 3, diagonal: true, projectile: "fireball", gear: "法杖", detail: "2 格血，横竖斜打 3 格", upgrade: "splash" },
   };
   const MONSTERS = {
-    claw: { name: "爪怪", hp: 2, damage: 1, range: 1, verb: "抓击" },
-    horn: { name: "角兽", hp: 2, damage: 1, range: 3, verb: "突刺" },
-    chief: { name: "荒原领主", hp: 5, damage: 2, range: 3, verb: "重劈" },
+    claw: { name: "爪怪", hp: 2, damage: 1, range: 1, verb: "抓击", detail: "会主动靠近小队，抓击相邻的队员。" },
+    horn: { name: "角兽", hp: 2, damage: 1, range: 3, verb: "突刺", detail: "沿横竖方向突刺，同一条线上可能同时伤到两人。" },
+    chief: { name: "荒原领主", hp: 5, damage: 2, range: 3, verb: "重劈", detail: "沿横竖方向重劈，红格内的队员都会受伤。" },
+    guard: { name: "石卫", hp: 3, damage: 1, range: 1, verb: "砸击", shield: true },
+    warden: {
+      name: "石面督军", hp: 6, damage: 1, range: 1, verb: "盾砸", shield: true,
+      detail: "隔轮预告三格冲锋，造成 2 点伤害。冲锋落空后，下一轮放下盾。",
+    },
+    king: {
+      name: "烬王", hp: 8, damage: 1, verb: "火线",
+      detail: "半血后，从下一轮起每回合画两条火线，交叉格受到 2 点伤害。",
+    },
   };
-  const STAGES = [
-    { name: "风蚀前哨", enemies: [["claw", 1, 1], ["horn", 3, 1]], walls: [[2, 1], [0, 3]], starts: [[1, 3], [3, 4]] },
-    { name: "石牙隘口", enemies: [["claw", 0, 1], ["claw", 3, 0], ["horn", 2, 1]], walls: [[1, 1], [3, 2], [4, 3]], starts: [[1, 3], [2, 4]] },
-    { name: "荒原王座", enemies: [["chief", 2, 0], ["claw", 0, 1]], walls: [[1, 1], [3, 1], [3, 3]], starts: [[0, 3], [2, 4]] },
+  const CHAPTERS = [
+    { name: "永暮密林", stages: [
+      { name: "风蚀前哨", enemies: [["claw", 1, 1], ["horn", 3, 1]], walls: [[2, 1], [0, 3]], starts: [[1, 3], [3, 4]] },
+      { name: "石牙隘口", enemies: [["claw", 0, 1], ["claw", 3, 0], ["horn", 2, 1]], walls: [[1, 1], [3, 2], [4, 3]], starts: [[1, 3], [2, 4]] },
+      { name: "荒原王座", enemies: [["chief", 2, 0], ["claw", 0, 1]], walls: [[1, 1], [3, 1], [3, 3]], starts: [[0, 3], [2, 4]] },
+    ] },
+    { name: "葬城沙海", stages: [
+      { name: "断墙驻地", enemies: [["guard", 2, 1], ["claw", 0, 2], ["horn", 4, 1]], walls: [[1, 1], [3, 2], [4, 3]], starts: [[1, 4], [3, 4]] },
+      { name: "双岗长廊", enemies: [["guard", 3, 0], ["horn", 1, 1], ["claw", 4, 2]], walls: [[2, 1], [0, 2], [3, 3]], starts: [[1, 4], [4, 4]] },
+      {
+        name: "黑石关门", enemies: [["warden", 2, 1], ["guard", 0, 2]], walls: [[0, 1], [4, 2], [3, 3]], starts: [[2, 4], [4, 4]],
+      },
+    ] },
+    { name: "灰烬王庭", stages: [
+      { name: "焦石列阵", enemies: [["horn", 0, 1], ["guard", 2, 2], ["horn", 4, 1]], walls: [[1, 1], [3, 1], [0, 3]], starts: [[1, 4], [3, 4]] },
+      {
+        name: "余烬隘口", enemies: [["guard", 1, 1], ["horn", 3, 1], ["claw", 2, 0]], walls: [[0, 1], [2, 2], [4, 3]], starts: [[0, 4], [3, 4]],
+        reinforcement: { round: 2, type: "claw", x: 4, y: 0 },
+      },
+      {
+        name: "烬王之座", enemies: [["king", 2, 0], ["horn", 0, 1]], walls: [[0, 0], [4, 0], [2, 3]], starts: [[1, 4], [3, 4]],
+      },
+    ] },
   ];
+  const STAGES = CHAPTERS.flatMap(({ stages }, chapter) => stages.map((stage, index) => ({
+    ...stage, chapter, code: `${chapter + 1}-${index + 1}`, chapterEnd: index === stages.length - 1,
+  })));
   const UPGRADES = {
     shove: { icon: "shield", name: "盾击推移", detail: "盾兵攻击后把目标推开一格。被推开的敌人取消本轮预告动作。" },
     pierce: { icon: "ranger", name: "贯穿箭", detail: "游侠射击时，也对目标身后一格的敌人造成 1 点伤害。" },
     cleave: { icon: "warrior", name: "横扫", detail: "战士攻击时，也对自己身旁的其他敌人造成 1 点伤害。" },
+    splash: { icon: "mage", name: "溅火", detail: "火球也对目标上下左右相邻的其他敌人造成 1 点伤害。" },
     peek: { icon: "card", name: "看牌", detail: "每场一次，要牌前可以查看下一张牌。" },
     wall: { icon: "shield", name: "撞墙", detail: "盾兵把敌人推向路障或棋盘边缘时，额外造成 1 点伤害。" },
     follow: { icon: "pair", name: "跟进", detail: "队友攻击本轮被盾兵推开的目标时，额外造成 1 点伤害。" },
@@ -35,6 +68,9 @@
   const TABLE_UPGRADES = ["peek", "light", "pair", "swap"];
 
   const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  const diagonalDirections = [...directions, [-1, -1], [1, -1], [1, 1], [-1, 1]];
+  const fireDirections = [[1, 0], [0, 1], [1, 1], [1, -1]];
+  const shieldDirections = [{ x: 0, y: 1 }, { x: -1, y: 0 }, { x: 1, y: 0 }];
   const key = (x, y) => y * SIZE + x;
   const inside = (x, y) => x >= 0 && x < SIZE && y >= 0 && y < SIZE;
   const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -75,11 +111,25 @@
     return total >= 17 ? 2 : 1;
   }
 
-  function drawRisk(state) {
+  function viewActionChances(state) {
+    if (state.phase !== "draw" || state.chancePreview !== "ready") return false;
+    state.chancePreview = "visible";
+    return true;
+  }
+
+  function hideActionChances(state) {
+    if (state.chancePreview === "visible") state.chancePreview = "spent";
+  }
+
+  function nextActionChances(state) {
+    if (state.phase !== "draw" || state.chancePreview !== "visible") return null;
     const pile = state.deck.length ? state.deck : state.discard;
     const candidates = state.revealed ? [state.revealed] : pile;
-    const counts = [0, 0, 0, 0];
-    for (const card of candidates) counts[actionsFor(handValue([...state.hand, card]).total)] += 1;
+    const counts = [0, 0, 0];
+    for (const card of candidates) {
+      const actions = actionsFor(handValue([...state.hand, card]).total);
+      if (actions > 0) counts[actions - 1] += 1;
+    }
     return { counts, total: candidates.length };
   }
 
@@ -109,6 +159,14 @@
     return state;
   }
 
+  function rollShieldDirections(state) {
+    for (const enemy of living(state.enemies)) {
+      if (MONSTERS[enemy.type].shield) {
+        enemy.facing = shieldDirections[Math.floor(state.random() * shieldDirections.length)];
+      }
+    }
+  }
+
   function startStage(state) {
     const stage = STAGES[state.stage];
     const mirror = state.random() < 0.5;
@@ -116,6 +174,8 @@
     state.enemies = stage.enemies.map(([type, x, y], i) => ({
       id: `enemy-${i}`, type, x: column(x), y, hp: MONSTERS[type].hp,
     }));
+    rollShieldDirections(state);
+    state.reinforcement = stage.reinforcement ? { ...stage.reinforcement, x: column(stage.reinforcement.x) } : null;
     state.walls = new Set(stage.walls.map(([x, y]) => key(column(x), y)));
     state.heroes.forEach((hero, i) => {
       const [x, y] = stage.starts[i];
@@ -128,15 +188,17 @@
     state.discard = [];
     state.hand = [];
     state.intents = [];
+    state.rewardChoices = [];
     state.round = 0;
     state.actions = 0;
     state.awarded = 0;
     state.outcome = "";
     state.effects = [];
     state.pairBonus = false;
+    state.chancePreview = "ready";
     state.peekUses = Number(has(state, "peek")) + Number(has(state, "secondPeek"));
     state.swapUses = Number(has(state, "swap"));
-    log(state, `抵达 ${stage.name}。`);
+    log(state, `抵达 ${stage.code} ${stage.name}。`);
   }
 
   function canDeploy(state, x, y) {
@@ -158,10 +220,12 @@
     return true;
   }
 
-  function ray(state, from, to, length) {
-    if (from.x !== to.x && from.y !== to.y) return [];
-    const dx = Math.sign(to.x - from.x);
-    const dy = Math.sign(to.y - from.y);
+  function ray(state, from, to, length, diagonal = false) {
+    const horizontal = to.x - from.x;
+    const vertical = to.y - from.y;
+    if (horizontal && vertical && (!diagonal || Math.abs(horizontal) !== Math.abs(vertical))) return [];
+    const dx = Math.sign(horizontal);
+    const dy = Math.sign(vertical);
     const path = [];
     for (let step = 1; step <= length; step += 1) {
       const x = from.x + dx * step;
@@ -190,21 +254,65 @@
     return null;
   }
 
+  function attackIntent(enemy, cells, damage, verb, style) {
+    return { id: enemy.id, kind: "attack", cells, damage, verb, style };
+  }
+
+  function facingToward(from, to) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    return Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
+  }
+
+  function fireLine(origin, [dx, dy]) {
+    const cells = [];
+    for (let offset = 1 - SIZE; offset < SIZE; offset += 1) {
+      const x = origin.x + offset * dx;
+      const y = origin.y + offset * dy;
+      if (inside(x, y)) cells.push({ x, y });
+    }
+    return cells;
+  }
+
+  function planFireLines(state, enemy, heroes) {
+    const direction = (state.round - 1) % fireDirections.length;
+    const first = (state.round - 1) % heroes.length;
+    const lines = [fireLine(heroes[first], fireDirections[direction])];
+    if (enemy.hp <= MONSTERS.king.hp / 2) {
+      const center = lines[0][Math.floor(lines[0].length / 2)];
+      const crossing = (direction + 2) % fireDirections.length;
+      lines.push(fireLine(center, fireDirections[crossing]));
+    }
+    return lines.map((cells) => attackIntent(enemy, cells, MONSTERS.king.damage, MONSTERS.king.verb, "fire"));
+  }
+
+  function planEnemy(state, enemy, heroes, reserved) {
+    if (enemy.type === "king") return planFireLines(state, enemy, heroes);
+    const monster = MONSTERS[enemy.type];
+    const targets = heroes.slice().sort((a, b) => distance(enemy, a) - distance(enemy, b));
+    if (enemy.type === "warden" && state.round % 2 === 1) {
+      const chargeDirection = facingToward(enemy, targets[0]);
+      const ahead = { x: enemy.x + chargeDirection.x, y: enemy.y + chargeDirection.y };
+      const cells = ray(state, enemy, ahead, 3);
+      if (cells.length) return [attackIntent(enemy, cells, 2, "冲锋", "charge")];
+    }
+    for (const target of targets) {
+      const cells = ray(state, enemy, target, monster.range);
+      if (cells.some((cell) => distance(cell, target) === 0)) return [attackIntent(enemy, cells, monster.damage, monster.verb)];
+    }
+    const step = nextStep(state, enemy, heroes, reserved);
+    if (!step) return [];
+    reserved.add(key(step.x, step.y));
+    return [{ id: enemy.id, kind: "move", cells: [step] }];
+  }
+
   function planEnemies(state) {
     const heroes = living(state.heroes);
-    const reserved = new Set();
-    return living(state.enemies).map((enemy) => {
-      const monster = MONSTERS[enemy.type];
-      const targets = heroes.slice().sort((a, b) => distance(enemy, a) - distance(enemy, b));
-      for (const target of targets) {
-        const cells = ray(state, enemy, target, monster.range);
-        if (cells.some((cell) => distance(cell, target) === 0)) return { id: enemy.id, kind: "attack", cells };
-      }
-      const step = nextStep(state, enemy, heroes, reserved);
-      if (!step) return { id: enemy.id, kind: "wait", cells: [] };
-      reserved.add(key(step.x, step.y));
-      return { id: enemy.id, kind: "move", cells: [step] };
-    });
+    const reinforcement = state.reinforcement?.round === state.round ? state.reinforcement : null;
+    const reserved = new Set(reinforcement ? [key(reinforcement.x, reinforcement.y)] : []);
+    const intents = living(state.enemies).flatMap((enemy) => planEnemy(state, enemy, heroes, reserved));
+    if (reinforcement) intents.push({ kind: "spawn", type: reinforcement.type, cells: [position(reinforcement)] });
+    return intents;
   }
 
   function ensureDeck(state) {
@@ -212,16 +320,18 @@
     state.deck = shuffle(state.discard.splice(0), state.random);
   }
 
-  function deal(state) {
+  function takeTopCard(state) {
     ensureDeck(state);
-    state.hand.push(state.deck.pop());
     state.revealed = null;
+    hideActionChances(state);
+    return state.deck.pop();
   }
 
   function startRound(state) {
     state.discard.push(...state.hand);
     state.hand = [];
     state.round += 1;
+    if (state.round > 1) rollShieldDirections(state);
     state.phase = "draw";
     state.actions = 0;
     state.awarded = 0;
@@ -233,14 +343,13 @@
       enemy.pushed = false;
     });
     state.intents = planEnemies(state);
-    deal(state);
-    deal(state);
+    state.hand.push(takeTopCard(state), takeTopCard(state));
     if (handValue(state.hand).total === 21) stand(state);
   }
 
   function hit(state) {
     if (state.phase !== "draw") return false;
-    deal(state);
+    state.hand.push(takeTopCard(state));
     const { total } = handValue(state.hand);
     if (total > 21) {
       state.phase = "enemy";
@@ -258,6 +367,7 @@
     state.awarded = actionsFor(total);
     state.actions = state.awarded;
     state.pairBonus = pairReady(state);
+    hideActionChances(state);
     state.phase = "act";
     state.outcome = "stand";
     log(state, `${total} 点停牌，获得 ${state.actions} 次行动。`);
@@ -278,10 +388,9 @@
 
   function swapCard(state, index) {
     if (!canSwap(state) || (index !== 0 && index !== 1)) return false;
-    ensureDeck(state);
+    const replacement = takeTopCard(state);
     state.discard.push(state.hand[index]);
-    state.hand[index] = state.deck.pop();
-    state.revealed = null;
+    state.hand[index] = replacement;
     state.swapUses -= 1;
     log(state, "换掉了一张起手牌。");
     if (handValue(state.hand).total === 21) stand(state);
@@ -303,22 +412,35 @@
         }
       }
     }
-    const attacks = directions.flatMap(([dx, dy]) => {
-      const length = HEROES[hero.type].range;
-      const path = ray(state, hero, { x: hero.x + dx, y: hero.y + dy }, length);
+    const { range, diagonal } = HEROES[hero.type];
+    const attackDirections = diagonal ? diagonalDirections : directions;
+    const attacks = attackDirections.flatMap(([dx, dy]) => {
+      const path = ray(state, hero, { x: hero.x + dx, y: hero.y + dy }, range, diagonal);
       const target = path.map(({ x, y }) => occupant(state, x, y)).find(Boolean);
       return state.enemies.includes(target) ? [target] : [];
     });
     return { moves, attacks };
   }
 
-  function attackEffect(state, source, target, ranged, ally) {
-    const effect = { from: position(source), to: position(target), ranged, ally, hits: [] };
+  function attackEffect(state, source, target, projectile, ally) {
+    const effect = { from: position(source), to: position(target), projectile, ally, hits: [] };
     state.effects.push(effect);
     return effect;
   }
 
+  function shieldFacing(state, enemy) {
+    return MONSTERS[enemy.type]?.shield && enemy.exposedRound !== state.round ? enemy.facing : null;
+  }
+
   function damageEnemy(state, enemy, amount, hero, effect) {
+    const facing = shieldFacing(state, enemy);
+    if (facing && facing.x === Math.sign(hero.x - enemy.x) && facing.y === Math.sign(hero.y - enemy.y)) {
+      amount -= 1;
+    }
+    if (amount <= 0) {
+      log(state, `${MONSTERS[enemy.type].name}挡下了正面攻击。`);
+      return;
+    }
     effect.hits.push(position(enemy));
     enemy.hp = Math.max(0, enemy.hp - amount);
     enemy.hitBy.add(hero.id);
@@ -326,7 +448,7 @@
   }
 
   function attack(state, hero, enemy) {
-    const effect = attackEffect(state, hero, enemy, hero.type === "ranger", true);
+    const effect = attackEffect(state, hero, enemy, HEROES[hero.type].projectile ?? null, true);
     const dx = Math.sign(enemy.x - hero.x);
     const dy = Math.sign(enemy.y - hero.y);
     const x = enemy.x + dx;
@@ -345,8 +467,9 @@
       enemy.x = x;
       enemy.y = y;
       enemy.pushed = true;
-      state.intents = state.intents.filter((intent) => intent.id !== enemy.id);
-      log(state, `盾兵击退${MONSTERS[enemy.type].name}，打断了它的动作。`);
+      state.intents = state.intents.filter((intent) => intent.id !== enemy.id || intent.style === "fire");
+      const interruption = enemy.type === "king" ? "" : "，打断了它的动作";
+      log(state, `盾兵击退${MONSTERS[enemy.type].name}${interruption}。`);
     }
     if (hero.type === "ranger" && has(state, "pierce")) {
       const extra = living(state.enemies).find((unit) => unit.x === x && unit.y === y);
@@ -360,18 +483,53 @@
         if (extra !== enemy && distance(hero, extra) === 1) damageEnemy(state, extra, has(state, "cleaveDeep") ? 2 : 1, hero, effect);
       }
     }
+    if (hero.type === "mage" && has(state, "splash")) {
+      for (const extra of living(state.enemies)) {
+        if (distance(enemy, extra) === 1) damageEnemy(state, extra, 1, hero, effect);
+      }
+    }
   }
 
   function rewardChoices(state) {
-    const first = state.upgrades[0];
     const roles = state.heroes.map((hero) => HEROES[hero.type].upgrade);
-    if (first === "peek") return [...roles, "secondPeek"];
-    const unlocked = TABLE_UPGRADES.filter((id) => !has(state, id));
-    const tableReward = unlocked[Math.floor(state.random() * unlocked.length)];
-    if (first === "shove") return ["wall", "follow", tableReward];
-    if (first === "pierce") return ["pierceDeep", "focus", tableReward];
-    if (first === "cleave") return ["cleaveDeep", "focus", tableReward];
-    return [...roles, tableReward];
+    const followUps = {
+      shove: ["wall", "follow"],
+      pierce: ["pierceDeep", "focus"],
+      cleave: ["cleaveDeep", "focus"],
+      splash: [...roles.filter((id) => id !== "splash"), "focus"],
+      peek: [...roles, "secondPeek"],
+    };
+    const table = TABLE_UPGRADES.filter((id) => !has(state, id));
+    const tableReward = table.length ? table.splice(Math.floor(state.random() * table.length), 1) : [];
+    const preferred = followUps[state.upgrades.at(-1)] ?? roles;
+    const unlocked = state.upgrades.flatMap((id) => followUps[id] ?? []);
+    return [...new Set([...preferred, ...tableReward, ...roles, ...unlocked, ...table])]
+      .filter((id) => !has(state, id))
+      .slice(0, 3);
+  }
+
+  function finishBattle(state) {
+    const stage = STAGES[state.stage];
+    state.actions = 0;
+    state.intents = [];
+    state.reinforcement = null;
+    state.phase = state.stage === STAGES.length - 1 ? "won" : stage.chapterEnd ? "chapterClear" : "reward";
+    state.rewardChoices = state.phase === "reward" ? rewardChoices(state) : [];
+    log(state, `攻下 ${stage.code} ${stage.name}。`);
+  }
+
+  function canClearEnemies(state) {
+    return ["deploy", "draw", "act", "enemy", "between"].includes(state.phase)
+      && state.enemies.some((enemy) => enemy.hp > 0);
+  }
+
+  function clearEnemies(state) {
+    if (!canClearEnemies(state)) return false;
+    for (const enemy of state.enemies) enemy.hp = 0;
+    state.effects = [];
+    log(state, "开发者清除了本关所有敌人。");
+    finishBattle(state);
+    return true;
   }
 
   function act(state, heroId, x, y) {
@@ -391,9 +549,7 @@
     }
     state.actions -= 1;
     if (!living(state.enemies).length) {
-      state.phase = state.stage === STAGES.length - 1 ? "won" : "reward";
-      state.rewardChoices = state.phase === "reward" ? rewardChoices(state) : [];
-      log(state, `攻下 ${STAGES[state.stage].name}。`);
+      finishBattle(state);
     } else if (state.actions === 0) {
       state.phase = "enemy";
     }
@@ -407,13 +563,56 @@
     return true;
   }
 
+  function resolveReinforcement(state, intent) {
+    const [cell] = intent.cells;
+    const monster = MONSTERS[intent.type];
+    state.reinforcement = null;
+    if (occupant(state, cell.x, cell.y)) {
+      log(state, `${positionName(cell.x, cell.y)} 被占据，援兵没能入场。`);
+      return;
+    }
+    state.enemies.push({ id: "reinforcement", type: intent.type, ...cell, hp: monster.hp });
+    log(state, `${monster.name}在 ${positionName(cell.x, cell.y)} 加入战斗。`);
+  }
+
+  function resolveEnemyAttack(state, enemy, intent) {
+    const monster = MONSTERS[enemy.type];
+    const targets = living(state.heroes).filter((hero) => intent.cells.some((cell) => distance(cell, hero) === 0));
+    const target = targets.reduce((farthest, hero) =>
+      distance(enemy, hero) > distance(enemy, farthest) ? hero : farthest, targets[0] ?? intent.cells.at(-1));
+    const projectile = !intent.style && distance(enemy, target) > 1 ? "arrow" : null;
+    const effect = attackEffect(state, enemy, target, projectile, false);
+    if (intent.style === "fire") effect.fireCells = intent.cells;
+    if (!targets.length) log(state, `${monster.name}的${intent.verb}落空了。`);
+    for (const hero of targets) {
+      effect.hits.push(position(hero));
+      hero.hp = Math.max(0, hero.hp - intent.damage);
+      const name = HEROES[hero.type].name;
+      log(state, hero.hp ? `${monster.name}的${intent.verb}使${name}损失 ${intent.damage} 点生命。` : `${name}被${monster.name}击倒了。`);
+    }
+    if (intent.style === "charge") {
+      for (const cell of intent.cells) {
+        if (occupant(state, cell.x, cell.y)) break;
+        enemy.x = cell.x;
+        enemy.y = cell.y;
+      }
+      if (!targets.length) {
+        enemy.exposedRound = state.round + 1;
+        log(state, "石面督军冲锋落空，下一轮会放下盾。");
+      }
+    }
+  }
+
   function resolveEnemies(state) {
     if (state.phase !== "enemy") return false;
     state.effects = [];
     for (const intent of state.intents) {
+      if (intent.kind === "spawn") {
+        resolveReinforcement(state, intent);
+        continue;
+      }
       const enemy = state.enemies.find(({ id }) => id === intent.id);
       if (!enemy.hp) continue;
-      const monster = MONSTERS[enemy.type];
       if (intent.kind === "move") {
         const [{ x, y }] = intent.cells;
         if (!occupant(state, x, y)) {
@@ -421,19 +620,7 @@
           enemy.y = y;
         }
       }
-      if (intent.kind === "attack") {
-        const targets = living(state.heroes).filter((hero) => intent.cells.some((cell) => distance(cell, hero) === 0));
-        const target = targets.reduce((farthest, hero) =>
-          distance(enemy, hero) > distance(enemy, farthest) ? hero : farthest, targets[0] ?? intent.cells.at(-1));
-        const effect = attackEffect(state, enemy, target, distance(enemy, target) > 1, false);
-        if (!targets.length) log(state, `${monster.name}的${monster.verb}落空了。`);
-        for (const hero of targets) {
-          effect.hits.push(position(hero));
-          hero.hp = Math.max(0, hero.hp - monster.damage);
-          const name = HEROES[hero.type].name;
-          log(state, hero.hp ? `${monster.name}的${monster.verb}使${name}损失 ${monster.damage} 点生命。` : `${name}被${monster.name}击倒了。`);
-        }
-      }
+      if (intent.kind === "attack") resolveEnemyAttack(state, enemy, intent);
       if (!living(state.heroes).length) break;
     }
     state.phase = living(state.heroes).length ? "between" : "lost";
@@ -443,15 +630,60 @@
   function chooseUpgrade(state, id) {
     if (state.phase !== "reward" || !state.rewardChoices.includes(id)) return false;
     state.upgrades.push(id);
-    state.stage += 1;
     log(state, `获得升级「${UPGRADES[id].name}」。`);
-    startStage(state);
+    advanceStage(state);
     return true;
   }
 
+  function advanceStage(state) {
+    state.stage += 1;
+    startStage(state);
+  }
+
+  function continueChapter(state) {
+    if (state.phase !== "chapterClear") return false;
+    advanceStage(state);
+    return true;
+  }
+
+  function revivalPosition(state, hero) {
+    let nearest;
+    let shortest = Infinity;
+    for (let y = 0; y < SIZE; y += 1) {
+      for (let x = 0; x < SIZE; x += 1) {
+        const point = { x, y };
+        const steps = distance(hero, point);
+        if (steps >= shortest || blocked(state, x, y) || occupant(state, x, y)) continue;
+        nearest = point;
+        shortest = steps;
+      }
+    }
+    return nearest;
+  }
+
+  function restoreSquad(state) {
+    let restored = false;
+    for (const hero of state.heroes) {
+      const max = HEROES[hero.type].hp;
+      if (hero.hp >= max) continue;
+      if (hero.hp === 0) {
+        const point = revivalPosition(state, hero);
+        if (!point) continue;
+        Object.assign(hero, point);
+      }
+      hero.hp = max;
+      restored = true;
+    }
+    if (restored) {
+      log(state, "全队生命已回满。");
+      if (state.phase === "lost") startRound(state);
+    }
+    return restored;
+  }
+
   globalThis.SquadEngine = {
-    SIZE, HEROES, MONSTERS, STAGES, UPGRADES, key, positionName, occupant, handValue, rankName, actionsFor,
-    drawRisk, lightReady, pairReady, createRun, canDeploy, deploy, beginBattle, startRound, hit, stand, peek, canSwap, swapCard,
-    targetsFor, act, endTurn, resolveEnemies, chooseUpgrade,
+    SIZE, HEROES, MONSTERS, CHAPTERS, STAGES, UPGRADES, key, positionName, occupant, handValue, rankName, actionsFor,
+    viewActionChances, nextActionChances, lightReady, pairReady, createRun, canDeploy, deploy, beginBattle, startRound, hit, stand, peek, canSwap, swapCard,
+    targetsFor, shieldFacing, act, endTurn, resolveEnemies, chooseUpgrade, continueChapter, restoreSquad, canClearEnemies, clearEnemies,
   };
 }());
