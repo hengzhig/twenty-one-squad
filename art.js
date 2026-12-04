@@ -155,5 +155,93 @@
     return canvas;
   }
 
-  globalThis.SquadArt = { sprite };
+  const offset = (x, y) => `translate(${x}px, ${y}px)`;
+
+  function tween(element, frames, duration) {
+    if (!element) return Promise.resolve();
+    return element.animate(frames, { duration, easing: "ease-out" }).finished.catch(() => {});
+  }
+
+  function tileCenter(tile) {
+    const bounds = tile.getBoundingClientRect();
+    return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2, width: bounds.width };
+  }
+
+  function direction(from, to) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = Math.hypot(dx, dy) || 1;
+    return { x: dx / length, y: dy / length };
+  }
+
+  async function flyArrow(board, from, to, ally) {
+    const bounds = board.getBoundingClientRect();
+    const arrow = document.createElement("span");
+    arrow.className = `projectile${ally ? "" : " hostile-projectile"}`;
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.style.left = `${from.x - bounds.left}px`;
+    arrow.style.top = `${from.y - bounds.top}px`;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const angle = Math.atan2(dy, dx);
+    const rotation = `translate(-50%, -50%) rotate(${angle}rad)`;
+    board.append(arrow);
+    try {
+      await tween(arrow, [
+        { transform: rotation, opacity: .8 },
+        { transform: `${offset(dx, dy)} ${rotation}`, opacity: 1 },
+      ], Math.min(290, 115 + Math.hypot(dx, dy) * .55));
+    } finally {
+      arrow.remove();
+    }
+  }
+
+  async function playAttacks(board, tiles, flash, effects, isCurrent) {
+    if (!board.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const cell = ({ x, y }) => tiles[globalThis.SquadEngine.key(x, y)];
+    const figure = (tile) => tile.querySelector(".figure .board-sprite");
+    for (const effect of effects) {
+      if (!isCurrent()) return;
+      const source = cell(effect.from);
+      const from = tileCenter(source);
+      const to = tileCenter(cell(effect.to));
+      let lunge = Promise.resolve();
+      if (effect.ranged) {
+        await flyArrow(board, from, to, effect.ally);
+      } else {
+        const facing = direction(from, to);
+        const reach = from.width * .19;
+        lunge = tween(figure(source), [
+          { transform: offset(0, 0) },
+          { transform: offset(facing.x * reach, facing.y * reach), offset: .37 },
+          { transform: offset(0, 0) },
+        ], 205);
+        await new Promise((resolve) => setTimeout(resolve, 73));
+      }
+
+      if (!isCurrent()) return;
+      const reactions = effect.hits.map((hit) => {
+        const tile = cell(hit);
+        const point = tileCenter(tile);
+        const away = direction(from, point);
+        const recoil = point.width * .14;
+        return tween(figure(tile), [
+          { transform: offset(0, 0) },
+          { transform: offset(away.x * recoil, away.y * recoil), offset: .3 },
+          { transform: offset(0, 0) },
+        ], 185);
+      });
+      if (reactions.length) {
+        flash.style.backgroundColor = effect.ally ? "#ffffff" : "#710e16";
+        reactions.push(tween(flash, [
+          { opacity: 0 },
+          { opacity: effect.ally ? .13 : .26, offset: .19 },
+          { opacity: 0 },
+        ], 190));
+      }
+      await Promise.all([lunge, ...reactions]);
+    }
+  }
+
+  globalThis.SquadArt = { sprite, playAttacks };
 }());

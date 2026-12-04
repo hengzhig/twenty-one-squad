@@ -28,13 +28,18 @@
     pierceDeep: { icon: "ranger", name: "重箭", detail: "贯穿箭对第二个目标造成 2 点伤害。" },
     cleaveDeep: { icon: "warrior", name: "重扫", detail: "横扫对身旁的额外目标造成 2 点伤害。" },
     secondPeek: { icon: "card", name: "深谋", detail: "每场可以看牌两次。" },
+    light: { icon: "card", name: "轻装", detail: "恰好 16 点停牌时，一次移动最多走两格，可以转弯。" },
+    pair: { icon: "card", name: "对子", detail: "用两张同点数的牌停牌时，本轮第一次攻击的主目标多受 1 点伤害。" },
+    swap: { icon: "card", name: "换牌", detail: "每场一次，手里只有起手两张牌时，可以弃一张，再从牌顶补一张。" },
   };
+  const TABLE_UPGRADES = ["peek", "light", "pair", "swap"];
 
   const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   const key = (x, y) => y * SIZE + x;
   const inside = (x, y) => x >= 0 && x < SIZE && y >= 0 && y < SIZE;
   const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
   const living = (units) => units.filter((unit) => unit.hp > 0);
+  const position = ({ x, y }) => ({ x, y });
   const positionName = (x, y) => `${"ABCDE"[x]}${y + 1}`;
   const blocked = (state, x, y) => !inside(x, y) || state.walls.has(key(x, y));
   const occupant = (state, x, y) => [...state.heroes, ...state.enemies].find((unit) => unit.hp > 0 && unit.x === x && unit.y === y);
@@ -56,8 +61,10 @@
     return shuffle(deck, random);
   }
 
+  const cardPoints = (card) => Math.min(card.rank, 10);
+
   function handValue(hand) {
-    const low = hand.reduce((total, card) => total + Math.min(card.rank, 10), 0);
+    const low = hand.reduce((total, card) => total + cardPoints(card), 0);
     const soft = low <= 11 && hand.some((card) => card.rank === 1);
     return { total: low + (soft ? 10 : 0), soft };
   }
@@ -66,6 +73,22 @@
     if (total > 21) return 0;
     if (total === 21) return 3;
     return total >= 17 ? 2 : 1;
+  }
+
+  function drawRisk(state) {
+    const pile = state.deck.length ? state.deck : state.discard;
+    const candidates = state.revealed ? [state.revealed] : pile;
+    const counts = [0, 0, 0, 0];
+    for (const card of candidates) counts[actionsFor(handValue([...state.hand, card]).total)] += 1;
+    return { counts, total: candidates.length };
+  }
+
+  function lightReady(state) {
+    return has(state, "light") && handValue(state.hand).total === 16;
+  }
+
+  function pairReady(state) {
+    return has(state, "pair") && state.hand.length === 2 && cardPoints(state.hand[0]) === cardPoints(state.hand[1]);
   }
 
   function rankName(rank) {
@@ -109,7 +132,10 @@
     state.actions = 0;
     state.awarded = 0;
     state.outcome = "";
+    state.effects = [];
+    state.pairBonus = false;
     state.peekUses = Number(has(state, "peek")) + Number(has(state, "secondPeek"));
+    state.swapUses = Number(has(state, "swap"));
     log(state, `抵达 ${stage.name}。`);
   }
 
@@ -201,6 +227,7 @@
     state.awarded = 0;
     state.outcome = "";
     state.revealed = null;
+    state.pairBonus = false;
     state.enemies.forEach((enemy) => {
       enemy.hitBy = new Set();
       enemy.pushed = false;
@@ -230,6 +257,7 @@
     const { total } = handValue(state.hand);
     state.awarded = actionsFor(total);
     state.actions = state.awarded;
+    state.pairBonus = pairReady(state);
     state.phase = "act";
     state.outcome = "stand";
     log(state, `${total} 点停牌，获得 ${state.actions} 次行动。`);
@@ -244,10 +272,37 @@
     return true;
   }
 
+  function canSwap(state) {
+    return state.phase === "draw" && state.swapUses > 0 && state.hand.length === 2;
+  }
+
+  function swapCard(state, index) {
+    if (!canSwap(state) || (index !== 0 && index !== 1)) return false;
+    ensureDeck(state);
+    state.discard.push(state.hand[index]);
+    state.hand[index] = state.deck.pop();
+    state.revealed = null;
+    state.swapUses -= 1;
+    log(state, "换掉了一张起手牌。");
+    if (handValue(state.hand).total === 21) stand(state);
+    return true;
+  }
+
+  function openNeighbors(state, point) {
+    return directions.map(([dx, dy]) => ({ x: point.x + dx, y: point.y + dy }))
+      .filter(({ x, y }) => !blocked(state, x, y) && !occupant(state, x, y));
+  }
+
   function targetsFor(state, hero) {
     if (state.phase !== "act" || !hero || hero.hp <= 0) return { moves: [], attacks: [] };
-    const moves = directions.map(([dx, dy]) => ({ x: hero.x + dx, y: hero.y + dy }))
-      .filter(({ x, y }) => !blocked(state, x, y) && !occupant(state, x, y));
+    const moves = openNeighbors(state, hero);
+    if (lightReady(state)) {
+      for (const point of moves.slice()) {
+        for (const next of openNeighbors(state, point)) {
+          if (!moves.some((move) => distance(move, next) === 0)) moves.push(next);
+        }
+      }
+    }
     const attacks = directions.flatMap(([dx, dy]) => {
       const length = HEROES[hero.type].range;
       const path = ray(state, hero, { x: hero.x + dx, y: hero.y + dy }, length);
@@ -257,22 +312,34 @@
     return { moves, attacks };
   }
 
-  function damageEnemy(state, enemy, amount, hero) {
+  function attackEffect(state, source, target, ranged, ally) {
+    const effect = { from: position(source), to: position(target), ranged, ally, hits: [] };
+    state.effects.push(effect);
+    return effect;
+  }
+
+  function damageEnemy(state, enemy, amount, hero, effect) {
+    effect.hits.push(position(enemy));
     enemy.hp = Math.max(0, enemy.hp - amount);
     enemy.hitBy.add(hero.id);
     log(state, enemy.hp ? `${MONSTERS[enemy.type].name}受到 ${amount} 点伤害。` : `${HEROES[hero.type].name}击倒${MONSTERS[enemy.type].name}。`);
   }
 
   function attack(state, hero, enemy) {
+    const effect = attackEffect(state, hero, enemy, hero.type === "ranger", true);
     const dx = Math.sign(enemy.x - hero.x);
     const dy = Math.sign(enemy.y - hero.y);
     const x = enemy.x + dx;
     const y = enemy.y + dy;
     let damage = HEROES[hero.type].damage;
+    if (state.pairBonus) {
+      damage += 1;
+      state.pairBonus = false;
+    }
     if (has(state, "focus") && [...enemy.hitBy].some((id) => id !== hero.id)) damage += 1;
     if (has(state, "follow") && hero.type !== "shield" && enemy.pushed) damage += 1;
     if (hero.type === "shield" && has(state, "wall") && blocked(state, x, y)) damage += 1;
-    damageEnemy(state, enemy, damage, hero);
+    damageEnemy(state, enemy, damage, hero, effect);
 
     if (hero.type === "shield" && has(state, "shove") && enemy.hp > 0 && !blocked(state, x, y) && !occupant(state, x, y)) {
       enemy.x = x;
@@ -283,22 +350,28 @@
     }
     if (hero.type === "ranger" && has(state, "pierce")) {
       const extra = living(state.enemies).find((unit) => unit.x === x && unit.y === y);
-      if (extra) damageEnemy(state, extra, has(state, "pierceDeep") ? 2 : 1, hero);
+      if (extra) {
+        effect.to = position(extra);
+        damageEnemy(state, extra, has(state, "pierceDeep") ? 2 : 1, hero, effect);
+      }
     }
     if (hero.type === "warrior" && has(state, "cleave")) {
       for (const extra of living(state.enemies)) {
-        if (extra !== enemy && distance(hero, extra) === 1) damageEnemy(state, extra, has(state, "cleaveDeep") ? 2 : 1, hero);
+        if (extra !== enemy && distance(hero, extra) === 1) damageEnemy(state, extra, has(state, "cleaveDeep") ? 2 : 1, hero, effect);
       }
     }
   }
 
   function rewardChoices(state) {
     const first = state.upgrades[0];
-    if (first === "shove") return ["wall", "follow", "peek"];
-    if (first === "pierce") return ["pierceDeep", "focus", "peek"];
-    if (first === "cleave") return ["cleaveDeep", "focus", "peek"];
     const roles = state.heroes.map((hero) => HEROES[hero.type].upgrade);
-    return [...roles, first === "peek" ? "secondPeek" : "peek"];
+    if (first === "peek") return [...roles, "secondPeek"];
+    const unlocked = TABLE_UPGRADES.filter((id) => !has(state, id));
+    const tableReward = unlocked[Math.floor(state.random() * unlocked.length)];
+    if (first === "shove") return ["wall", "follow", tableReward];
+    if (first === "pierce") return ["pierceDeep", "focus", tableReward];
+    if (first === "cleave") return ["cleaveDeep", "focus", tableReward];
+    return [...roles, tableReward];
   }
 
   function act(state, heroId, x, y) {
@@ -306,8 +379,10 @@
     const { moves, attacks } = targetsFor(state, hero);
     const victim = attacks.find((target) => target.x === x && target.y === y);
     if (victim) {
+      state.effects = [];
       attack(state, hero, victim);
     } else if (moves.some((cell) => cell.x === x && cell.y === y)) {
+      state.effects = [];
       hero.x = x;
       hero.y = y;
       log(state, `${HEROES[hero.type].name}移动到 ${positionName(x, y)}。`);
@@ -334,6 +409,7 @@
 
   function resolveEnemies(state) {
     if (state.phase !== "enemy") return false;
+    state.effects = [];
     for (const intent of state.intents) {
       const enemy = state.enemies.find(({ id }) => id === intent.id);
       if (!enemy.hp) continue;
@@ -347,8 +423,12 @@
       }
       if (intent.kind === "attack") {
         const targets = living(state.heroes).filter((hero) => intent.cells.some((cell) => distance(cell, hero) === 0));
+        const target = targets.reduce((farthest, hero) =>
+          distance(enemy, hero) > distance(enemy, farthest) ? hero : farthest, targets[0] ?? intent.cells.at(-1));
+        const effect = attackEffect(state, enemy, target, distance(enemy, target) > 1, false);
         if (!targets.length) log(state, `${monster.name}的${monster.verb}落空了。`);
         for (const hero of targets) {
+          effect.hits.push(position(hero));
           hero.hp = Math.max(0, hero.hp - monster.damage);
           const name = HEROES[hero.type].name;
           log(state, hero.hp ? `${monster.name}的${monster.verb}使${name}损失 ${monster.damage} 点生命。` : `${name}被${monster.name}击倒了。`);
@@ -371,6 +451,7 @@
 
   globalThis.SquadEngine = {
     SIZE, HEROES, MONSTERS, STAGES, UPGRADES, key, positionName, occupant, handValue, rankName, actionsFor,
-    createRun, canDeploy, deploy, beginBattle, startRound, hit, stand, peek, targetsFor, act, endTurn, resolveEnemies, chooseUpgrade,
+    drawRisk, lightReady, pairReady, createRun, canDeploy, deploy, beginBattle, startRound, hit, stand, peek, canSwap, swapCard,
+    targetsFor, act, endTurn, resolveEnemies, chooseUpgrade,
   };
 }());

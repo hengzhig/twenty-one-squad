@@ -4,20 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191e19">
-  <title>二十一小队 · Roguelike Game 1</title>
+  <title>二十一小队 · v0.02</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="engine.js"></script>
   <script defer src="art.js"></script>
   <script defer src="game.js"></script>
 </head>
 <body>
+  <div id="hit-flash" aria-hidden="true"></div>
   <div class="shell">
     <header class="masthead">
       <div class="identity">
         <span class="mark" aria-hidden="true">21</span>
         <div>
           <div class="game-title">二十一小队</div>
-          <div class="wordmark">TWENTY-ONE SQUAD</div>
+          <div class="wordmark">TWENTY-ONE SQUAD · v0.02</div>
         </div>
       </div>
       <nav class="utility" aria-label="游戏菜单">
@@ -47,7 +48,7 @@
               <span><i class="swatch available"></i>可布阵</span>
             </div>
             <div class="legend" id="combat-legend">
-              <span><i class="swatch threat"></i>攻击预告</span>
+              <span><i class="swatch threat"></i>攻击预告（伤害）</span>
               <span><i class="swatch advance"></i>敌人移动</span>
               <span><i class="swatch available"></i>可移动</span>
             </div>
@@ -67,7 +68,7 @@
   <dialog id="help" class="dialog">
     <div class="dialog-content">
       <h2>玩法</h2>
-      <p>从三名角色中选两人，打完三场战斗。每场开打前可在后两排布阵。每回合先看敌人的预告，再决定要牌或停牌。</p>
+      <p>从三名角色中选两人，打完三场战斗。每场开打前可在后两排布阵。红色预告格上的数字是预计伤害。要牌前可以看看下一张牌大概会带来几步，以及爆牌的风险。</p>
       <dl class="rules">
         <div><dt>16 或以下</dt><dd>一次行动</dd></div>
         <div><dt>17–20</dt><dd>两次行动</dd></div>

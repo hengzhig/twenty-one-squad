@@ -1,0 +1,159 @@
+(function () {
+  "use strict";
+
+  const ink = "#232921";
+  const paper = "#ece0b5";
+  const paperShade = "#bfb486";
+  const palettes = {
+    ranger: ["#6e9055", "#b8ca7a"],
+    warrior: ["#ad5544", "#e68c65"],
+    shield: ["#507f78", "#99c0ad"],
+    claw: ["#a3453f", "#e08066"],
+    horn: ["#ac6341", "#ebaa6c"],
+    chief: ["#873c49", "#d97681"],
+  };
+
+  function sprite(type, className = "") {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    canvas.className = `sprite ${className}`;
+    canvas.setAttribute("aria-hidden", "true");
+    const ctx = canvas.getContext("2d");
+    function box(x, y, w, h, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w, h);
+    }
+    function line(x, y, endX, endY, color, width = 1) {
+      const dx = Math.abs(endX - x);
+      const dy = -Math.abs(endY - y);
+      const stepX = x < endX ? 1 : -1;
+      const stepY = y < endY ? 1 : -1;
+      let error = dx + dy;
+      while (true) {
+        box(x, y, width, width, color);
+        if (x === endX && y === endY) break;
+        const change = 2 * error;
+        if (change >= dy) { error += dy; x += stepX; }
+        if (change <= dx) { error += dx; y += stepY; }
+      }
+    }
+    function head(x, y, fill, shade) {
+      box(x + 2, y, 8, 1, ink);
+      box(x + 1, y + 1, 10, 1, ink);
+      box(x, y + 2, 12, 8, ink);
+      box(x + 1, y + 10, 10, 2, ink);
+      box(x + 3, y + 12, 6, 1, ink);
+      box(x + 2, y + 2, 8, 8, fill);
+      box(x + 1, y + 4, 1, 5, fill);
+      box(x + 3, y + 1, 6, 1, fill);
+      box(x + 3, y + 10, 6, 2, shade);
+      box(x + 10, y + 4, 1, 6, shade);
+    }
+
+    if (type === "rock") {
+      box(6, 25, 22, 3, "#454a36");
+      box(4, 13, 24, 11, "#353c30");
+      box(7, 9, 19, 16, "#545d48");
+      box(10, 7, 13, 7, "#666c52");
+      box(10, 9, 11, 3, "#7b8060");
+      box(22, 16, 5, 9, "#414939");
+      box(7, 17, 7, 2, "#676c4b");
+      box(9, 21, 5, 2, "#748459");
+      box(13, 22, 4, 2, "#748459");
+      line(17, 12, 16, 18, "#464d3d");
+      return canvas;
+    }
+
+    const [main, light] = palettes[type];
+    const monster = ["claw", "horn", "chief"].includes(type);
+    box(7, 28, 19, 2, monster ? "#4b3734" : "#404837");
+    box(10, 27, 16, 1, monster ? "#4b3734" : "#404837");
+    line(13, 19, 9, 27, ink, 2);
+    line(15, 20, 20, 27, ink, 2);
+    line(13, 20, 9, 26, light);
+    line(15, 21, 19, 26, light);
+    box(7, 27, 5, 2, ink);
+    box(19, 27, 5, 2, ink);
+    box(12, 11, 5, 12, ink);
+    box(13, 13, 3, 8, main);
+    line(13, 15, 7, 18, ink, 2);
+    line(13, 16, 8, 18, monster ? light : paperShade);
+    line(16, 15, 22, 16, ink, 2);
+    line(16, 16, 22, 17, monster ? light : paper);
+    head(7, 2, monster ? light : paper, monster ? main : paperShade);
+    box(14, 8, 2, 2, ink);
+    if (!monster) {
+      box(17, 10, 2, 1, paperShade);
+      box(9, 13, 9, 2, main);
+      box(10, 14, 6, 1, light);
+    }
+
+    if (type === "ranger") {
+      box(8, 4, 8, 2, main);
+      box(8, 3, 6, 1, light);
+      line(22, 8, 22, 23, paperShade);
+      line(22, 7, 26, 12, ink, 2);
+      line(26, 12, 27, 17, ink, 2);
+      line(27, 17, 22, 24, ink, 2);
+      line(23, 8, 26, 12, "#d5a261");
+      line(26, 12, 27, 17, "#d5a261");
+      line(27, 17, 23, 23, "#d5a261");
+      box(19, 15, 10, 1, "#e4c47f");
+      line(27, 13, 30, 15, paper);
+      line(27, 17, 30, 15, paper);
+    }
+    if (type === "warrior") {
+      line(10, 15, 6, 19, main, 2);
+      line(24, 18, 27, 5, ink, 4);
+      line(24, 17, 27, 6, "#a9b5aa", 2);
+      line(25, 13, 27, 5, "#e4e6cc");
+      box(21, 17, 8, 2, "#c79f58");
+      box(23, 19, 2, 4, "#6e5641");
+    }
+    if (type === "shield") {
+      box(19, 11, 12, 10, ink);
+      box(20, 21, 10, 3, ink);
+      box(22, 24, 6, 2, ink);
+      box(20, 12, 10, 9, "#bea372");
+      box(21, 21, 8, 2, "#bea372");
+      box(23, 23, 4, 2, "#bea372");
+      box(21, 14, 8, 7, main);
+      box(22, 21, 6, 1, main);
+      box(24, 15, 2, 7, light);
+      box(22, 17, 6, 2, light);
+    }
+    if (monster) {
+      box(9, 8, 2, 2, ink);
+      box(10, 11, 6, 1, ink);
+      box(12, 11, 1, 1, paper);
+      box(16, 11, 1, 2, paper);
+    }
+    if (type === "claw") {
+      line(21, 15, 26, 12, main, 2);
+      line(23, 16, 29, 15, light);
+      line(23, 18, 28, 19, light);
+      box(7, 1, 2, 5, ink);
+      box(16, 2, 2, 4, ink);
+    }
+    if (type === "horn" || type === "chief") {
+      line(9, 6, 5, 2, ink, 2);
+      line(6, 4, 5, 0, "#e2c389", 2);
+      line(15, 5, 19, 1, ink, 2);
+      line(16, 4, 19, 0, "#e2c389", 2);
+      line(20, 22, 28, 6, "#795b42", 2);
+      line(26, 9, 30, 4, paperShade, 2);
+    }
+    if (type === "chief") {
+      box(9, 3, 9, 2, "#dbab66");
+      box(10, 1, 2, 3, "#dbab66");
+      box(15, 1, 2, 3, "#dbab66");
+      box(21, 6, 10, 5, "#aeaca0");
+      box(23, 4, 8, 2, "#ded4bc");
+      box(23, 11, 7, 2, "#747d72");
+      box(10, 14, 7, 2, main);
+    }
+    return canvas;
+  }
+
+  globalThis.SquadArt = { sprite };
+}());
