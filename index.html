@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191e19">
   <title>二十一小队 · v0.06</title>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="engine.js"></script>
-  <script defer src="art.js"></script>
-  <script defer src="game.js"></script>
+  <link rel="stylesheet" href="style.css?v=0.06-impact1">
+  <script defer src="engine.js?v=0.06-impact1"></script>
+  <script defer src="art.js?v=0.06-impact1"></script>
+  <script defer src="game.js?v=0.06-impact1"></script>
 </head>
 <body>
   <div id="hit-flash" aria-hidden="true"></div>
@@ -63,7 +63,10 @@
         <aside class="side" aria-label="小队与指令">
           <section id="control" class="panel control" aria-label="指挥面板"></section>
           <section id="squad" class="panel squad" aria-label="小队状态" hidden></section>
-          <section id="enemies" class="panel enemy-panel" aria-label="本关敌人" hidden></section>
+          <details id="enemies" class="panel enemy-panel" hidden>
+            <summary>本关敌人 <span id="enemy-type-count"></span></summary>
+            <ul id="enemy-list" class="enemy-list"></ul>
+          </details>
           <details id="upgrades" class="panel upgrade-panel" hidden>
             <summary>已选技能 <span id="upgrade-count">0 项</span></summary>
             <p id="upgrade-empty">本局还没有选择升级。</p>
@@ -99,7 +102,9 @@
         <section>
           <h3>在敌人之前行动</h3>
           <p>要牌时点队员查看一步内的行动，点亮格试算从那里能打到谁。点敌人查看威胁来源和连携伤害。停牌后，两名队员共用行动次数，也可以全给同一人。点选队员后，点击高亮的空格移动一格，或点击描边的敌人攻击。</p>
-          <p>战士和盾兵攻击上下左右相邻的敌人。游侠和法师的射程都是三格，游侠打横竖，法师还能打斜线。路障和其他棋子会挡住基础攻击。</p>
+          <p>战士和盾兵攻击上下左右相邻的敌人。游侠和法师都能隔着队友打三格，游侠打横竖，法师还能打斜线。基础攻击只能选这条线上最近的敌人，路障会挡住攻击。</p>
+          <p>裂弦手和灰弓手可以隔着其他怪物射箭。路障能挡箭，站在箭路最前面的队员也可以替后排挡箭。其他怪物的突刺、劈砍和冲锋会被棋子挡住。</p>
+          <p>督军的弩阵和烬王的火线覆盖整条红线，线上的队员都会受伤。</p>
           <p>红格上的数字是预计伤害。可以走出红格，或先击倒发起攻击的敌人。石卫和石面督军的「盾」箭头会标出减伤方向，从这一侧打会少造成 1 点伤害。</p>
           <p>用完次数或点「结束行动」后，敌人按预告行动。结算后点「下一回合」重新发牌。</p>
         </section>
@@ -108,7 +113,7 @@
             <h3>战后升级</h3>
             <button id="open-skills" class="secondary" type="button" aria-haspopup="dialog">技能树 →</button>
           </div>
-          <p>前八场每胜一场，从两项兵种和两项牌桌奖励中选一项。后续技能进入候选池，可以跨路线发展。</p>
+          <p>前八场每胜一场，先从三项兵种奖励中选一项，再从两项牌桌奖励中选一项。两项都能带走，选中的技能会把后续分支加入候选池。</p>
           <p>进入下一场时，每人回复 2 血，倒下的队员以 2 血归队。两人都倒下则本局结束。</p>
         </section>
       </div>

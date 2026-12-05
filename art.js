@@ -238,9 +238,9 @@
 
   const offset = (x, y) => `translate(${x}px, ${y}px)`;
 
-  function tween(element, frames, duration) {
+  function tween(element, frames, duration, easing = "ease-out") {
     if (!element) return Promise.resolve();
-    return element.animate(frames, { duration, easing: "ease-out" }).finished.catch(() => {});
+    return element.animate(frames, { duration, easing }).finished.catch(() => {});
   }
 
   function tileCenter(tile) {
@@ -289,12 +289,126 @@
     }
   }
 
-  async function playAttacks(board, tiles, flash, effects, isCurrent) {
+  function drawFireburst(ctx, frame) {
+    const radius = [2, 5, 7, 5, 2, 0][frame];
+    const travel = [2, 4, 7, 10, 12, 14][frame];
+    const size = [2, 3, 3, 2, 2, 1][frame];
+    for (const [dx, dy] of [[-1, -.25], [-.7, -.7], [.1, -1], [.75, -.6], [1, .25], [.55, .85], [-.2, .9], [-.85, .5]]) {
+      const x = 16 + Math.round(dx * travel);
+      const y = 16 + Math.round(dy * travel);
+      ctx.fillStyle = "#dc582c";
+      ctx.fillRect(x - 1, y, size + 1, size + 1);
+      ctx.fillStyle = frame < 4 ? "#ffd477" : "#ff9a4c";
+      ctx.fillRect(x, y, size, size);
+    }
+    for (const [inset, color] of [[0, "#d05b32"], [1, "#ffa24d"], [3, "#fff0ad"]]) {
+      const r = radius - inset;
+      if (r < 1) continue;
+      const side = Math.max(1, Math.round(r * .55));
+      ctx.fillStyle = color;
+      ctx.fillRect(16 - r, 16 - side, 2 * r, 2 * side);
+      ctx.fillRect(16 - side, 16 - r, 2 * side, 2 * r);
+    }
+  }
+
+  function drawSwordSlash(ctx, frame) {
+    const start = [0, 0, 0, 6, 14, 21][frame];
+    const end = [8, 18, 26, 26, 26, 26][frame];
+    for (let step = start; step <= end; step++) {
+      const t = step / 26;
+      const x = 3 + step;
+      const y = Math.round(24 - 5 * t - 16 * t * t);
+      const width = 1 + Math.round(3 * Math.sin(Math.PI * t));
+      ctx.fillStyle = "#60778b";
+      ctx.fillRect(x, y, 1, width + 1);
+      ctx.fillStyle = "#c0dde0";
+      ctx.fillRect(x, y, 1, width);
+      ctx.fillStyle = "#fff6d5";
+      ctx.fillRect(x, y, 1, Math.ceil(width / 2));
+    }
+    if (frame < 2) return;
+    const spread = frame - 1;
+    ctx.fillStyle = frame < 4 ? "#fff3ba" : "#d8b477";
+    ctx.fillRect(16 - 2 * spread, 17 - spread, 2, 1);
+    ctx.fillRect(19 + spread, 15 - 2 * spread, 1, 2);
+    ctx.fillRect(19 + 2 * spread, 19 + spread, 2, 1);
+  }
+
+  async function showImpact(tile, kind, from, to) {
+    const size = 32;
+    const frames = 6;
+    const impact = document.createElement("span");
+    impact.className = `hit-impact ${kind}`;
+    impact.setAttribute("aria-hidden", "true");
+    const strip = document.createElement("canvas");
+    strip.width = size * frames;
+    strip.height = size;
+    strip.style.width = `${frames * 100}%`;
+    const ctx = strip.getContext("2d");
+    for (let i = 0; i < frames; i++) {
+      ctx.setTransform(1, 0, 0, 1, size * i, 0);
+      if (kind === "slash") drawSwordSlash(ctx, i);
+      else drawFireburst(ctx, i);
+    }
+    if (kind === "slash") impact.style.transform = `rotate(${Math.atan2(to.y - from.y, to.x - from.x)}rad)`;
+    impact.append(strip);
+    tile.append(impact);
+    try {
+      await tween(strip, [{ transform: "translateX(0)" }, { transform: "translateX(-100%)" }],
+        kind === "slash" ? 170 : 195, `steps(${frames}, end)`);
+    } finally {
+      impact.remove();
+    }
+  }
+
+  async function slideFigure(board, cell, move, isCurrent) {
+    const source = cell(move.from);
+    const destination = cell(move.to);
+    const piece = source.querySelector(".figure");
+    if (!piece) return;
+
+    // Move the real canvas above the grid so it stays visible across tile boundaries.
+    const bounds = piece.getBoundingClientRect();
+    const boardBounds = board.getBoundingClientRect();
+    const start = tileCenter(source);
+    const route = move.via ? [move.from, move.via, move.to] : [move.from, move.to];
+    const frames = route.map((point) => {
+      const center = tileCenter(cell(point));
+      return { transform: offset(center.x - start.x, center.y - start.y) };
+    });
+    const cells = Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y);
+    const duration = Math.min(290, 115 + 55 * cells);
+    Object.assign(piece.style, {
+      left: `${bounds.left - boardBounds.left}px`,
+      top: `${bounds.top - boardBounds.top}px`,
+      width: `${bounds.width}px`,
+      height: `${bounds.height}px`,
+    });
+    piece.classList.add("sliding");
+    board.append(piece);
+    try {
+      await tween(piece, frames, duration);
+    } finally {
+      piece.remove();
+      if (isCurrent()) {
+        destination.querySelector(".figure")?.remove();
+        piece.classList.remove("sliding");
+        piece.removeAttribute("style");
+        destination.append(piece);
+      }
+    }
+  }
+
+  async function playEffects(board, tiles, flash, effects, isCurrent) {
     if (!board.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const cell = ({ x, y }) => tiles[globalThis.SquadEngine.key(x, y)];
     const figure = (tile) => tile.querySelector(".figure .board-sprite");
     for (const effect of effects) {
       if (!isCurrent()) return;
+      if (effect.moves) {
+        await Promise.all(effect.moves.map((move) => slideFigure(board, cell, move, isCurrent)));
+        continue;
+      }
       const source = cell(effect.from);
       const from = tileCenter(source);
       const to = tileCenter(cell(effect.to));
@@ -335,9 +449,10 @@
           { opacity: 0 },
         ], 190));
       }
+      if (effect.impact) reactions.push(showImpact(cell(effect.to), effect.impact, from, to));
       await Promise.all([lunge, ...reactions]);
     }
   }
 
-  globalThis.SquadArt = { sprite, playAttacks };
+  globalThis.SquadArt = { sprite, playEffects };
 }());

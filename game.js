@@ -2,11 +2,12 @@
   "use strict";
 
   const E = globalThis.SquadEngine;
-  const { sprite, playAttacks } = globalThis.SquadArt;
+  const { sprite, playEffects } = globalThis.SquadArt;
   const byId = (id) => document.getElementById(id);
   const control = byId("control");
   const squad = byId("squad");
   const enemyPanel = byId("enemies");
+  const enemyList = byId("enemy-list");
   const upgrades = byId("upgrades");
   const upgradeCount = byId("upgrade-count");
   const upgradeEmpty = byId("upgrade-empty");
@@ -19,6 +20,7 @@
   const defaultRoles = ["shield", "ranger"];
   let roles = defaultRoles.slice();
   let state = null;
+  let pendingSquadReward = null;
   let selected = roles[0];
   let timer;
   let choosingSwap = false;
@@ -88,8 +90,10 @@
 
   function renderBoard(boardState) {
     const roundActive = state && ["draw", "act", "enemy"].includes(state.phase);
-    const intents = roundActive ? state.intents.filter((intent) =>
-      intent.kind === "spawn" || state.enemies.some((enemy) => enemy.id === intent.id && enemy.hp)) : [];
+    const intents = roundActive ? state.intents
+      .filter((intent) => intent.kind === "spawn" || state.enemies.some((enemy) => enemy.id === intent.id && enemy.hp))
+      .map((intent) => E.currentEnemyIntent(boardState, intent))
+      .filter((intent) => intent.cells.length) : [];
     byId("reinforcement-legend").hidden = !intents.some((intent) => intent.kind === "spawn");
     const active = state?.heroes.find((hero) => hero.id === selected && hero.hp);
     const positioning = state?.phase === "deploy";
@@ -458,13 +462,14 @@
 
   function rewardPanel(stage) {
     const title = stage.chapterEnd ? "首领战升级" : "战后升级";
-    const description = stage.chapterEnd ? "选一项升级带入下一大关。" : "选一项带入下一战。每位队员回复 2 点生命。";
+    const choosingTable = pendingSquadReward !== null;
+    const choices = choosingTable ? state.rewardChoices.table : state.rewardChoices.squad;
+    const heading = choosingTable ? "牌桌技能 · 二选一" : "兵种技能 · 三选一";
     control.innerHTML = `
-      <div class="section-heading"><h2>${title}</h2><span class="count-label">${state.rewardChoices.length} 选 1</span></div>
-      <p class="section-copy">${description}</p>
-      ${["兵种升级", "牌桌升级"].map((heading, group) => `
-        <h3 class="reward-group">${heading}</h3>
-        <div class="roster">${state.rewardChoices.slice(group * 2, group * 2 + 2).map((id) => {
+      <div class="section-heading"><h2>${title}</h2><span class="count-label">${choosingTable ? 2 : 1} / 2</span></div>
+      <p class="section-copy">${choosingTable ? `已选「${E.UPGRADES[pendingSquadReward].name}」。选好牌桌技能后，两项奖励一起带入下一战。` : "先选一项兵种技能，再选一项牌桌技能。"}</p>
+      <h3 class="reward-group">${heading}</h3>
+      <div class="roster">${choices.map((id) => {
           const { icon, name, detail, tier, supply } = E.UPGRADES[id];
           const branches = E.SKILL_BRANCHES[id];
           const label = tier ? `${"一二三"[tier - 1]}级` : supply ? "下场生效" : "";
@@ -474,7 +479,8 @@
             ${branches ? `<small>解锁进奖励池 ${branches.map((node) => E.UPGRADES[node].name).join(" / ")}</small>` : ""}</span>
             <span class="reward-arrow" aria-hidden="true">→</span>
           </button>`;
-        }).join("")}</div>`).join("")}
+        }).join("")}</div>
+      ${choosingTable ? button("reselect-squad", "重选兵种技能", "quiet") : ""}
     `;
     control.querySelectorAll("[data-art]").forEach((slot) => slot.append(abilityIcon(slot.dataset.art)));
   }
@@ -492,7 +498,7 @@
     const next = E.STAGES[state.stage + 1];
     control.innerHTML = `
       <div class="section-heading"><h2>${E.CHAPTERS[stage.chapter].name}已通关</h2></div>
-      <p class="section-copy">下一场是 ${next.code} ${next.name}。出发时每位队员回复 2 点生命。</p>
+      <p class="section-copy">下一场是 ${next.code} ${next.name}。出发时每位队员回复 ${state.nextSupplies.includes("fieldDressing") ? 3 : 2} 点生命。</p>
       ${button("chapter", `进入${E.CHAPTERS[next.chapter].name}`, "primary wide")}
     `;
   }
@@ -522,7 +528,7 @@
       upgrades.open = false;
       return;
     }
-    const chosen = [...state.upgrades, state.nextSupply ?? state.activeSupply].filter(Boolean);
+    const chosen = [...state.upgrades, ...state.activeSupplies, ...state.nextSupplies];
     const count = chosen.length;
     upgradeCount.textContent = `${count} 项`;
     upgradeEmpty.hidden = count > 0;
@@ -535,15 +541,17 @@
 
   function renderEnemies(stage) {
     enemyPanel.hidden = !state;
-    if (!state) return;
+    if (!state) {
+      enemyPanel.open = false;
+      return;
+    }
     const roster = new Map();
     for (const [type] of stage.enemies) roster.set(type, (roster.get(type) ?? 0) + 1);
     const reinforcement = stage.reinforcement;
     if (reinforcement && !roster.has(reinforcement.type)) roster.set(reinforcement.type, 0);
 
-    enemyPanel.innerHTML = `
-      <div class="section-heading"><h2>本关敌人</h2></div>
-      <ul class="enemy-list">${[...roster].map(([type, count]) => {
+    byId("enemy-type-count").textContent = `${roster.size} 种`;
+    enemyList.innerHTML = [...roster].map(([type, count]) => {
         const monster = E.MONSTERS[type];
         const numbers = [count > 1 ? `×${count}` : "", reinforcement?.type === type ? `第 ${reinforcement.round} 回合有援兵` : ""].filter(Boolean).join(" · ");
         const attack = monster.range ? `${monster.verb} ${monster.damage} 点伤害 · 射程 ${monster.range} 格` : `${monster.verb} ${monster.damage} 点伤害`;
@@ -557,9 +565,8 @@
             <p class="enemy-detail">${description}</p>
           </div>
         </li>`;
-      }).join("")}</ul>
-    `;
-    enemyPanel.querySelectorAll("[data-art]").forEach((slot) => slot.append(sprite(slot.dataset.art, "small-sprite")));
+      }).join("");
+    enemyList.querySelectorAll("[data-art]").forEach((slot) => slot.append(sprite(slot.dataset.art, "small-sprite")));
   }
 
   function checkBossIntro(stage) {
@@ -643,7 +650,7 @@
       act: "点队员切换，点击高亮的空格移动，或点击描边的敌人攻击。",
       enemy: "敌人的攻击会命中仍站在危险格的小队成员。",
       between: "敌方行动已结算。",
-      reward: "选择一项本局升级，继续前进。",
+      reward: "战后升级可获得一项兵种奖励和一项牌桌奖励。",
       chapterClear: "整备小队，准备进入下一大关。",
       won: `${E.CHAPTERS.map(({ name }) => name).join("、")}已全部攻下。`,
       lost: "小队的两名队员都已倒下。",
@@ -683,7 +690,7 @@
     if (state?.phase === "enemy") {
       timer = setTimeout(() => {
         E.resolveEnemies(state);
-        void presentAttacks();
+        void presentEffects();
       }, state.outcome === "bust" ? 720 : 250);
     } else if (state?.phase === "between") {
       timer = setTimeout(() => {
@@ -693,7 +700,7 @@
     }
   }
 
-  async function presentAttacks() {
+  async function presentEffects() {
     const run = state;
     const effects = run.effects.splice(0);
     if (effects.length) {
@@ -701,7 +708,7 @@
       developerButton.disabled = true;
       developerClearButton.disabled = true;
       try {
-        await playAttacks(board, tiles, flash, effects, () => state === run);
+        await playEffects(board, tiles, flash, effects, () => state === run);
       } finally {
         if (state === run) {
           animating = false;
@@ -738,7 +745,7 @@
     }
     confirmEmber = null;
     if (state.flashCast) {
-      if (unit && E.resolveFlashCast(state, unit.id)) void presentAttacks();
+      if (unit && E.resolveFlashCast(state, unit.id)) void presentEffects();
       return;
     }
     if (state.emberSpreads.length) {
@@ -752,7 +759,7 @@
         render();
       } else {
         const choice = selectedWarriorMove(options);
-        if (choice && E.resolveWarriorMove(state, choice.hero.id, x, y)) update();
+        if (choice && E.resolveWarriorMove(state, choice.hero.id, x, y)) void presentEffects();
       }
       return;
     }
@@ -778,13 +785,8 @@
         render();
         return;
       }
-      const origin = hero && tiles[E.key(hero.x, hero.y)];
       if (E.actLight(state, selected, x, y, flankEnemy)) {
-        if (state.effects.length) {
-          const figure = origin.querySelector(".friendly");
-          if (figure) tiles[E.key(x, y)].append(figure);
-        }
-        void presentAttacks();
+        void presentEffects();
         return;
       }
       if (unit && E.HEROES[unit.type]) {
@@ -797,10 +799,8 @@
     if (unit && E.HEROES[unit.type]) {
       selected = unit.id;
       render();
-    } else if (E.deploy(state, selected, x, y)) {
-      update();
-    } else if (E.act(state, selected, x, y)) {
-      void presentAttacks();
+    } else if (E.deploy(state, selected, x, y) || E.act(state, selected, x, y)) {
+      void presentEffects();
     }
   }
 
@@ -815,6 +815,7 @@
     roles = defaultRoles.slice();
     selected = roles[0];
     state = null;
+    pendingSquadReward = null;
     animating = false;
     update();
   }
@@ -874,13 +875,20 @@
       case "next":
         if (state.phase === "between") E.startRound(state);
         break;
-      case "upgrade": E.chooseUpgrade(state, id); break;
+      case "upgrade":
+        if (state?.phase !== "reward") return;
+        if (pendingSquadReward === null && state.rewardChoices.squad.includes(id)) pendingSquadReward = id;
+        else if (E.chooseUpgrade(state, pendingSquadReward, id)) pendingSquadReward = null;
+        break;
+      case "reselect-squad": pendingSquadReward = null; break;
       case "chapter": E.continueChapter(state); break;
       case "roster": reset(); return;
       default: return;
     }
     update();
-    if (verb === "swap-mode" && choosingSwap) {
+    if ((verb === "upgrade" || verb === "reselect-squad") && state.phase === "reward") {
+      control.querySelector(".reward-option")?.focus({ preventScroll: true });
+    } else if (verb === "swap-mode" && choosingSwap) {
       control.querySelector('button.card')?.focus({ preventScroll: true });
     } else if (verb === "swap-card" && state?.swapOffer) {
       control.querySelector('[data-action="swap-skip"]')?.focus({ preventScroll: true });
@@ -919,7 +927,7 @@
         <p>${skill.detail}</p>${children.length ? `<ul>${children.map((child) => branch(child, id, depth + 1)).join("")}</ul>` : ""}
       </li>`;
     }
-    const extras = group === "table" ? ["pair", "reserveLight", "reservePeek", "reserveSwap"] : [`reserve-${group}`];
+    const extras = group === "table" ? ["pair", "reserveLight", "reservePeek", "reserveSwap"] : [`reserve-${group}`, "fieldDressing"];
     const content = byId("tree-content");
     content.innerHTML = `<h3>${treeGroups[group]}技能树</h3>` + E.GUIDE_ROOTS[group].map((id, index) => {
       const skill = E.UPGRADES[id];
