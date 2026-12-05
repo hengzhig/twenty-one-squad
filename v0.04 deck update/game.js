@@ -1,0 +1,614 @@
+(function () {
+  "use strict";
+
+  const E = globalThis.SquadEngine;
+  const { sprite, playAttacks } = globalThis.SquadArt;
+  const byId = (id) => document.getElementById(id);
+  const control = byId("control");
+  const squad = byId("squad");
+  const enemyPanel = byId("enemies");
+  const upgrades = byId("upgrades");
+  const upgradeCount = byId("upgrade-count");
+  const upgradeEmpty = byId("upgrade-empty");
+  const upgradeList = byId("upgrade-list");
+  const report = byId("report");
+  const board = byId("board");
+  const flash = byId("hit-flash");
+  const developerButton = byId("developer-button");
+  const developerClearButton = byId("developer-clear-button");
+  const defaultRoles = ["shield", "ranger"];
+  let roles = defaultRoles.slice();
+  let state = null;
+  let selected = roles[0];
+  let timer;
+  let choosingSwap = false;
+  let usingLight = false;
+  let flankEnemy = null;
+  let animating = false;
+  const tiles = [];
+
+  for (let y = 0; y < E.SIZE; y += 1) {
+    for (let x = 0; x < E.SIZE; x += 1) {
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.addEventListener("click", () => onTile(x, y));
+      board.append(tile);
+      tiles.push(tile);
+    }
+  }
+
+  function abilityIcon(type) {
+    if (E.HEROES[type]) return sprite(type, "small-sprite");
+    const icon = document.createElement("span");
+    icon.className = "ability-symbol";
+    icon.textContent = type === "card" ? "♠" : "×2";
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+  }
+
+  function pips(hp, max) {
+    return `<span class="pips" aria-label="生命 ${hp} / ${max}">${Array.from({ length: max }, (_, i) =>
+      `<i class="${i < hp ? "full" : ""}"></i>`).join("")}</span>`;
+  }
+
+  function button(action, label, style = "secondary", disabled = false) {
+    return `<button type="button" class="${style}" data-action="${action}"${disabled ? " disabled" : ""}>${label}</button>`;
+  }
+
+  function renderRoute(chapter) {
+    byId("route").innerHTML = E.CHAPTERS.map((entry, i) => `<li class="${i < chapter ? "done" : i === chapter ? "current" : ""}"${i === chapter ? ' aria-current="step"' : ""}>
+      <span class="route-node">${i < chapter ? "✓" : String(i + 1).padStart(2, "0")}</span><span>${entry.name}</span>
+    </li>`).join("");
+  }
+
+  function directionArrow(x, y) {
+    return x > 0 ? "→" : x < 0 ? "←" : y > 0 ? "↓" : "↑";
+  }
+
+  function intentLabel(boardState, intent) {
+    if (intent.kind === "spawn") return `${E.MONSTERS[intent.type].name}援兵将在本轮入场`;
+    const owner = boardState.enemies.find(({ id }) => id === intent.id);
+    if (intent.kind === "attack") {
+      return `${E.MONSTERS[owner.type].name}${intent.verb}，${intent.damage} 点伤害`;
+    }
+    return `${E.MONSTERS[owner.type].name}将移动到这里`;
+  }
+
+  function renderBoard(boardState) {
+    const roundActive = state && ["draw", "act", "enemy"].includes(state.phase);
+    const intents = roundActive ? state.intents.filter((intent) =>
+      intent.kind === "spawn" || state.enemies.some((enemy) => enemy.id === intent.id && enemy.hp)) : [];
+    byId("reinforcement-legend").hidden = !intents.some((intent) => intent.kind === "spawn");
+    const active = state?.heroes.find((hero) => hero.id === selected && hero.hp);
+    const positioning = state?.phase === "deploy";
+    const lightOptions = usingLight ? E.lightOptions(boardState, active) : null;
+    const flank = lightOptions?.flanks.find(({ enemy }) => enemy.id === flankEnemy);
+    const { moves, attacks } = lightOptions
+      ? { moves: flank?.landing ?? lightOptions.moves, attacks: lightOptions.flanks.map(({ enemy }) => enemy) }
+      : E.targetsFor(boardState, active);
+    tiles.forEach((tile, index) => {
+      const x = index % E.SIZE;
+      const y = Math.floor(index / E.SIZE);
+      const unit = E.occupant(boardState, x, y);
+      const wall = boardState.walls.has(index);
+      const markers = intents.filter((intent) => intent.cells.some((cell) => cell.x === x && cell.y === y));
+      const danger = markers.filter((intent) => intent.kind === "attack").reduce((sum, intent) => sum + intent.damage, 0);
+      const fire = markers.some((intent) => intent.style === "fire");
+      const advance = markers.find((intent) => intent.kind === "move");
+      const reinforcement = markers.some((intent) => intent.kind === "spawn");
+      const reachable = moves.some((cell) => cell.x === x && cell.y === y);
+      const deployable = positioning && E.canDeploy(boardState, x, y);
+      const attackable = attacks.includes(unit);
+      const canSwitch = !flank && lightOptions?.swaps.includes(unit);
+      const ally = Boolean(unit && E.HEROES[unit.type]);
+      const meta = unit && (E.HEROES[unit.type] ?? E.MONSTERS[unit.type]);
+      const plannedAttacks = unit ? intents.filter((intent) => intent.id === unit.id && intent.kind === "attack") : [];
+      const shield = (positioning || roundActive) && unit && !ally ? E.shieldFacing(boardState, unit) : null;
+      const exposed = roundActive && unit?.type === "warden" && unit.exposedRound === boardState.round;
+      tile.className = [
+        "tile", `ground-${(index * 7 + y * 2) % 4}`, wall && "wall",
+        danger && "danger", fire && "fire-mark", advance && "advance-mark", reinforcement && "reinforcement-mark",
+        (reachable || canSwitch) && "reachable", deployable && "deployable",
+        attackable && "attackable", ally && selected === unit.id && (positioning || state?.phase === "act") && "selected",
+      ].filter(Boolean).join(" ");
+      const label = [
+        E.positionName(x, y), wall && "路障", meta && `${meta.name}，生命 ${unit.hp}/${meta.hp}`,
+        ...plannedAttacks.map((intent) => `准备${intent.verb}，${intent.damage} 点伤害`),
+        shield && `盾朝 ${directionArrow(shield.x, shield.y)}`, exposed && "盾已放下",
+        deployable && "可以布阵", reachable && "可以移动", canSwitch && "可以换位",
+        attackable && (usingLight ? "可以绕背" : "可以攻击"), ...markers.map((intent) => intentLabel(boardState, intent)),
+      ].filter(Boolean).join(" · ");
+      tile.title = label;
+      tile.setAttribute("aria-label", label);
+      const decoration = document.createElement("span");
+      decoration.className = "grain";
+      decoration.setAttribute("aria-hidden", "true");
+      tile.replaceChildren(decoration);
+      if (danger || reinforcement || advance || reachable || deployable) {
+        const indicator = document.createElement("span");
+        indicator.className = "indicator";
+        indicator.setAttribute("aria-hidden", "true");
+        if (danger) {
+          indicator.textContent = String(danger);
+        } else if (reinforcement) {
+          indicator.textContent = "援";
+        } else if (advance) {
+          const owner = boardState.enemies.find(({ id }) => id === advance.id);
+          indicator.textContent = directionArrow(x - owner.x, y - owner.y);
+        } else {
+          indicator.textContent = "·";
+        }
+        tile.append(indicator);
+      }
+      if (plannedAttacks.length) {
+        const badge = document.createElement("span");
+        badge.className = "attack-power";
+        badge.textContent = plannedAttacks.length > 1 ? `火 ×${plannedAttacks.length}` : `攻 ${plannedAttacks[0].damage}`;
+        badge.setAttribute("aria-hidden", "true");
+        tile.append(badge);
+      }
+      if (shield || exposed) {
+        const badge = document.createElement("span");
+        badge.className = "shield-state";
+        badge.textContent = shield ? `盾 ${directionArrow(shield.x, shield.y)}` : "破绽";
+        badge.setAttribute("aria-hidden", "true");
+        tile.append(badge);
+      }
+      if (wall) tile.append(sprite("rock", "board-sprite rock"));
+      if (unit) {
+        const figure = document.createElement("span");
+        figure.className = `figure ${ally ? "friendly" : "hostile"}`;
+        figure.append(sprite(unit.type, "board-sprite"));
+        figure.insertAdjacentHTML("beforeend", pips(unit.hp, meta.hp));
+        tile.append(figure);
+      }
+    });
+  }
+
+  function selectionPanel() {
+    control.innerHTML = `
+      <div class="section-heading"><h2>选择小队</h2><span class="count-label">${roles.length} / 2</span></div>
+      <p class="section-copy">选两名队员。每回合共用行动次数。</p>
+      <div class="roster">${Object.entries(E.HEROES).map(([id, hero]) => `<button class="role-option" type="button" data-action="role:${id}" aria-pressed="${roles.includes(id)}">
+        <span class="portrait" data-art="${id}"></span>
+        <span class="role-text"><strong>${hero.name}</strong><small>${hero.gear} · ${hero.detail}</small></span>
+        <span class="check" aria-hidden="true">${roles.includes(id) ? "✓" : ""}</span>
+      </button>`).join("")}</div>
+      ${button("start", "前往布阵 <span aria-hidden='true'>→</span>", "primary wide", roles.length !== 2)}
+      <div class="tier-table selection-tiers" aria-label="停牌与行动次数">${tiers()}</div>
+    `;
+    control.querySelectorAll("[data-art]").forEach((slot) => slot.append(sprite(slot.dataset.art)));
+  }
+
+  function deploymentPanel() {
+    control.innerHTML = `
+      <div class="section-heading"><h2>战前布阵</h2></div>
+      <p class="section-copy">选中一名队员，再点击后两排的亮格来摆放。就位后开战发牌。</p>
+      ${button("battle", "开战 <span aria-hidden='true'>→</span>", "primary wide")}
+    `;
+  }
+
+  function tiers(active = -1) {
+    return [
+      ["≤ 16", "1 步", 1], ["17–20", "2 步", 2], ["21", "3 步", 3],
+    ].map(([label, count, number]) => `<span class="${active === number ? "hit-tier" : ""}"><b>${label}</b><small>${count}</small></span>`).join("");
+  }
+
+  function cardMarkup(card, index, swappable) {
+    const rank = E.rankName(card.rank);
+    const tag = swappable ? "button" : "div";
+    return `<${tag}${swappable ? ` type="button" data-action="swap-card:${index}"` : ""} class="card ${"♥♦".includes(card.suit) ? "red" : ""}" aria-label="${swappable ? "换掉 " : ""}${card.suit} ${rank}">
+      <span class="card-rank">${rank}</span><span class="card-suit">${card.suit}</span><span class="card-index" aria-hidden="true">${rank}</span>
+    </${tag}>`;
+  }
+
+  function likelihoodLabel(count, total) {
+    if (count === 0) return "无机会";
+    if (count === total) return "确定";
+    const chance = count / total;
+    if (chance < 0.25) return "较低";
+    if (chance < 0.5) return "中等";
+    if (chance < 0.75) return "较高";
+    return "很高";
+  }
+
+  function actionChanceMarkup() {
+    const chances = E.nextActionChances(state);
+    if (!chances?.total) return "";
+    const { counts, total } = chances;
+    return `<div class="chance-panel" aria-label="下一张牌能带来的行动次数">
+      <p>下一张牌 · 大致机会</p>
+      <div class="chance-grid">${counts.map((count, index) => `<div class="chance-result">
+        <span>${index + 1} 步</span><strong>${likelihoodLabel(count, total)}</strong>
+      </div>`).join("")}</div>
+    </div>`;
+  }
+
+  function tableBonuses(drawing, acting) {
+    const bonuses = [];
+    if (drawing && state.lightUses && E.handValue(state.hand).total <= 16) bonuses.push("停牌后可发动轻装");
+    if ((drawing && E.pairReady(state)) || (acting && state.pairBonus)) bonuses.push("对子 · 首次攻击伤害 +1");
+    return bonuses.length ? `<p class="table-bonuses">${bonuses.join(" / ")}</p>` : "";
+  }
+
+  function swapOfferMarkup({ index, cards }) {
+    const original = state.hand[index];
+    return `
+      <p class="section-copy">准备换掉 ${E.rankName(original.rank)}${original.suit}。选一张换入，或保留原手牌。</p>
+      <div class="button-row">${cards.map((card, choice) => {
+        const hand = state.hand.slice();
+        hand[index] = card;
+        const { total } = E.handValue(hand);
+        const points = total > 21 ? `${total} 点 · 爆牌` : `${total} 点`;
+        return button(`swap-pick:${choice}`, `${E.rankName(card.rank)}${card.suit} <small>${points}</small>`,
+          total > 21 ? "secondary busted" : "secondary");
+      }).join("")}</div>
+      ${button("swap-skip", "放弃换牌", "quiet wide")}
+    `;
+  }
+
+  function combatPanel() {
+    const { total, soft } = E.handValue(state.hand);
+    const drawing = state.phase === "draw" && !state.swapOffer;
+    const acting = state.phase === "act";
+    const bust = state.outcome === "bust";
+    const showSwap = drawing && (state.upgrades.includes("swap") || state.swapUses > 0);
+    const swappable = choosingSwap && E.canSwap(state);
+    const showPeek = drawing && (state.upgrades.includes("peek") || state.peekUses > 0);
+    const canViewChances = state.chancePreview === "ready";
+    const status = state.swapOffer ? "二选一换牌" : drawing ? "等待停牌" : acting ? `剩余 ${state.actions} 步` : bust ? "爆牌 · 0 步" : "小队行动结束";
+    const end = button("end", "结束行动", "secondary wide");
+    const light = E.lightReady(state)
+      ? button("light-mode", usingLight ? "取消轻装" : `轻装 · 余 ${state.lightUses} 次`, "primary")
+      : "";
+    control.innerHTML = `
+      <div class="section-heading"><h2>本轮手牌</h2><span class="count-label ${bust ? "busted" : ""}" role="status">${status}</span></div>
+      <div class="hand-table">
+        <div class="cards" aria-label="手牌">${state.hand.map((card, index) => cardMarkup(card, index, swappable)).join("")}</div>
+        <div class="hand-total ${bust ? "busted" : total === 21 ? "jackpot" : ""}">
+          <strong>${total}</strong><small>${soft ? "软手牌" : "点"}</small>
+        </div>
+      </div>
+      <div class="tier-table" aria-label="停牌与行动次数">${tiers(E.actionsFor(total))}</div>
+      ${drawing ? actionChanceMarkup() : ""}
+      ${tableBonuses(drawing, acting)}
+      ${drawing ? `<div class="button-row">${button("hit", "要牌 <kbd>H</kbd>")}${button("stand", "停牌 <kbd>S</kbd>", "primary")}</div>` : ""}
+      ${acting ? (light ? `<div class="button-row">${light}${end}</div>` : end) : ""}
+      ${state.phase === "enemy" ? '<p class="phase-note" role="status">敌人正在按预告行动…</p>' : ""}
+      ${state.phase === "between" ? button("next", "下一回合 <span aria-hidden='true'>→</span>", "primary wide") : ""}
+      ${drawing ? `<div class="peek-row">
+        ${button("chances", canViewChances ? "查看机会 · 余 1 次" : "机会已查看", "quiet", !canViewChances)}
+        ${showPeek ? button("peek", `看牌 · 余 ${state.peekUses} 次`, "quiet", !state.peekUses || state.revealed.length > 0) : ""}
+        ${showSwap ? button("swap-mode", swappable ? "取消换牌" : `${state.upgrades.includes("chooseSwap") ? "二选一换牌" : "换牌"} · 余 ${state.swapUses} 次`, "quiet", !E.canSwap(state)) : ""}
+        ${state.revealed.length ? `<span class="peek-result">牌堆顶 ${state.revealed.map((card) => `${E.rankName(card.rank)}${card.suit}`).join(" → ")}</span>` : ""}
+      </div>` : ""}
+      ${swappable ? '<p class="table-bonuses">点击一张想换掉的手牌。</p>' : ""}
+      ${state.swapOffer ? swapOfferMarkup(state.swapOffer) : ""}
+      <p class="control-foot">${drawing && !state.deck.length ? "下次抽牌前洗回弃牌" : `余牌 ${state.deck.length} 张`} <span>超过 21 点即爆牌</span></p>
+    `;
+  }
+
+  function rewardPanel(stage) {
+    const title = stage.chapterEnd ? "首领战升级" : "战后升级";
+    const description = stage.chapterEnd ? "选一项升级带入下一大关。" : "选一项带入下一战。每位队员回复 2 点生命。";
+    control.innerHTML = `
+      <div class="section-heading"><h2>${title}</h2><span class="count-label">${state.rewardChoices.length} 选 1</span></div>
+      <p class="section-copy">${description}</p>
+      ${["兵种升级", "牌桌升级"].map((heading, group) => `
+        <h3 class="reward-group">${heading}</h3>
+        <div class="roster">${state.rewardChoices.slice(group * 2, group * 2 + 2).map((id) => {
+          const { icon, name, detail, tier, supply } = E.UPGRADES[id];
+          const branches = E.TABLE_BRANCHES[id];
+          const label = tier ? `${"一二三"[tier - 1]}级` : supply ? "下场生效" : "";
+          return `<button type="button" class="role-option reward-option" data-action="upgrade:${id}">
+            <span class="portrait" data-art="${icon}"></span>
+            <span class="role-text"><strong>${name} ${label ? `<span class="reward-tier">${label}</span>` : ""}</strong><small>${detail}</small>
+            ${branches ? `<small>解锁进奖励池 ${branches.map((node) => E.UPGRADES[node].name).join(" / ")}</small>` : ""}</span>
+            <span class="reward-arrow" aria-hidden="true">→</span>
+          </button>`;
+        }).join("")}</div>`).join("")}
+    `;
+    control.querySelectorAll("[data-art]").forEach((slot) => slot.append(abilityIcon(slot.dataset.art)));
+  }
+
+  function resultPanel() {
+    const won = state.phase === "won";
+    control.innerHTML = `
+      <div class="section-heading"><h2>${won ? "征程胜利" : "小队落败"}</h2></div>
+      <p class="section-copy">${won ? "烬王已被击倒，小队赢下了三大关的九场战斗。" : `小队在 ${E.STAGES[state.stage].code} ${E.STAGES[state.stage].name} 倒下了。`}</p>
+      ${button("roster", "重新编队 <span aria-hidden='true'>→</span>", "primary wide")}
+    `;
+  }
+
+  function chapterPanel(stage) {
+    const next = E.STAGES[state.stage + 1];
+    control.innerHTML = `
+      <div class="section-heading"><h2>${E.CHAPTERS[stage.chapter].name}已通关</h2></div>
+      <p class="section-copy">下一场是 ${next.code} ${next.name}。出发时每位队员回复 2 点生命。</p>
+      ${button("chapter", `进入${E.CHAPTERS[next.chapter].name}`, "primary wide")}
+    `;
+  }
+
+  function renderSquad() {
+    squad.hidden = !state;
+    report.hidden = !state;
+    if (!state) return;
+    squad.innerHTML = `
+      <div class="section-heading"><h2>小队</h2><span class="count-label">${state.heroes.filter((hero) => hero.hp).length} / 2</span></div>
+      <div class="squad-list">${state.heroes.map((hero) => {
+        const meta = E.HEROES[hero.type];
+        return `<button type="button" class="squad-unit" data-hero="${hero.id}" aria-pressed="${hero.id === selected}"${hero.hp ? "" : " disabled"}>
+          <span class="portrait" data-art="${hero.type}"></span><span class="role-text"><strong>${meta.name}</strong><small>${hero.hp ? (state.phase === "deploy" ? `站位 ${E.positionName(hero.x, hero.y)}` : `伤害 ${meta.damage} · 射程 ${meta.range}`) : "已倒下"}</small></span>
+          ${pips(hero.hp, meta.hp)}
+        </button>`;
+      }).join("")}</div>
+    `;
+    squad.querySelectorAll("[data-art]").forEach((slot) => slot.append(sprite(slot.dataset.art, "small-sprite")));
+    report.innerHTML = `<details${report.querySelector("details")?.open ? " open" : ""}><summary>战报 <span>${state.history[0] ?? ""}</span></summary>
+      <ul>${state.history.slice(1).map((message) => `<li>${message}</li>`).join("")}</ul></details>`;
+  }
+
+  function renderUpgrades() {
+    upgrades.hidden = !state;
+    if (!state) {
+      upgrades.open = false;
+      return;
+    }
+    const chosen = [...state.upgrades, state.nextSupply ?? state.activeSupply].filter(Boolean);
+    const count = chosen.length;
+    upgradeCount.textContent = `${count} 项`;
+    upgradeEmpty.hidden = count > 0;
+    upgradeList.hidden = count === 0;
+    upgradeList.innerHTML = chosen.map((id) => {
+      const { name, detail } = E.UPGRADES[id];
+      return `<li><strong>${name}</strong><span>${detail}</span></li>`;
+    }).join("");
+  }
+
+  function renderEnemies(stage) {
+    enemyPanel.hidden = !state;
+    if (!state) return;
+    const roster = new Map();
+    for (const [type] of stage.enemies) roster.set(type, (roster.get(type) ?? 0) + 1);
+    const reinforcement = stage.reinforcement;
+    if (reinforcement && !roster.has(reinforcement.type)) roster.set(reinforcement.type, 0);
+
+    enemyPanel.innerHTML = `
+      <div class="section-heading"><h2>本关敌人</h2></div>
+      <ul class="enemy-list">${[...roster].map(([type, count]) => {
+        const monster = E.MONSTERS[type];
+        const numbers = [count > 1 ? `×${count}` : "", reinforcement?.type === type ? `第 ${reinforcement.round} 回合有援兵` : ""].filter(Boolean).join(" · ");
+        const attack = monster.range ? `${monster.verb} ${monster.damage} 点伤害 · 射程 ${monster.range} 格` : `每条${monster.verb} ${monster.damage} 点伤害`;
+        const shield = monster.shield ? "盾朝下、左或右，每轮随机。从盾面正前方打来时，伤害减 1。" : "";
+        const description = [shield, monster.detail].filter(Boolean).join("");
+        return `<li class="enemy-entry">
+          <span class="portrait" data-art="${type}"></span>
+          <div class="enemy-info">
+            <div class="enemy-name"><strong>${monster.name}</strong>${numbers ? `<span>${numbers}</span>` : ""}</div>
+            <p class="enemy-stats">${monster.hp} 格血 · ${attack}</p>
+            <p class="enemy-detail">${description}</p>
+          </div>
+        </li>`;
+      }).join("")}</ul>
+    `;
+    enemyPanel.querySelectorAll("[data-art]").forEach((slot) => slot.append(sprite(slot.dataset.art, "small-sprite")));
+  }
+
+  function render() {
+    const stage = E.STAGES[state?.stage ?? 0];
+    const preview = state ?? E.createRun(roles, () => 0.8);
+    document.body.dataset.chapter = String(stage.chapter + 1);
+    renderRoute(state?.phase === "won" ? E.CHAPTERS.length : stage.chapter);
+    byId("stage-number").textContent = stage.chapterEnd ? `${stage.code} · 首领战` : stage.code;
+    byId("stage-name").textContent = stage.name;
+    byId("round-info").textContent = state?.round ? `第 ${state.round} 回合` : "5 × 5 棋盘";
+    byId("reposition-legend").hidden = state?.phase !== "deploy";
+    byId("combat-legend").hidden = state?.phase === "deploy";
+    byId("reset-button").hidden = !state;
+    developerButton.disabled = !state || animating;
+    developerClearButton.disabled = !state || animating || !E.canClearEnemies(state);
+    const hints = {
+      deploy: "亮格可以布阵。点击棋盘或小队栏中的队员切换。",
+      draw: "先看敌人的预告，再决定要牌还是停牌。",
+      act: usingLight
+        ? flankEnemy ? "选择高亮的落脚格，落地后会攻击选中的敌人。" : "点高亮格移动，或点高亮的队友换位、敌人绕背。"
+        : "点队员切换，点亮起的空格移动，或点描边的敌人攻击。",
+      enemy: "敌人的攻击会命中仍站在危险格的小队成员。",
+      between: "敌方行动已结算。",
+      reward: "选择一项本局升级，继续前进。",
+      chapterClear: "整备小队，准备进入下一大关。",
+      won: `${E.CHAPTERS.map(({ name }) => name).join("、")}已全部攻下。`,
+      lost: "小队的两名队员都已倒下。",
+    };
+    byId("board-hint").textContent = state ? hints[state.phase] : "配好两名队员，即可进入布阵。";
+    renderBoard(preview);
+    if (!state) selectionPanel();
+    else if (state.phase === "deploy") deploymentPanel();
+    else if (state.phase === "reward") rewardPanel(stage);
+    else if (state.phase === "chapterClear") chapterPanel(stage);
+    else if (state.phase === "won" || state.phase === "lost") resultPanel();
+    else combatPanel();
+    renderSquad();
+    renderEnemies(stage);
+    renderUpgrades();
+  }
+
+  function update() {
+    clearTimeout(timer);
+    if (!state || !E.canSwap(state)) choosingSwap = false;
+    if (!state || !E.lightReady(state)) {
+      usingLight = false;
+      flankEnemy = null;
+    }
+    if (state && !state.heroes.some((hero) => hero.id === selected && hero.hp)) {
+      selected = state.heroes.find((hero) => hero.hp)?.id;
+    }
+    render();
+    if (state?.phase === "enemy") {
+      timer = setTimeout(() => {
+        E.resolveEnemies(state);
+        void presentAttacks();
+      }, state.outcome === "bust" ? 720 : 250);
+    } else if (state?.phase === "between") {
+      timer = setTimeout(() => {
+        E.startRound(state);
+        update();
+      }, 1100);
+    }
+  }
+
+  async function presentAttacks() {
+    const run = state;
+    const effects = run.effects.splice(0);
+    if (effects.length) {
+      animating = true;
+      developerButton.disabled = true;
+      developerClearButton.disabled = true;
+      try {
+        await playAttacks(board, tiles, flash, effects, () => state === run);
+      } finally {
+        if (state === run) {
+          animating = false;
+          update();
+        }
+      }
+    } else {
+      update();
+    }
+  }
+
+  function onTile(x, y) {
+    if (!state || animating) return;
+    const unit = E.occupant(state, x, y);
+    if (usingLight) {
+      const hero = state.heroes.find(({ id }) => id === selected);
+      if (E.lightOptions(state, hero).flanks.some(({ enemy }) => enemy === unit)) {
+        flankEnemy = flankEnemy === unit.id ? null : unit.id;
+        render();
+        return;
+      }
+      const origin = hero && tiles[E.key(hero.x, hero.y)];
+      if (E.actLight(state, selected, x, y, flankEnemy)) {
+        if (state.effects.length) {
+          const figure = origin.querySelector(".friendly");
+          if (figure) tiles[E.key(x, y)].append(figure);
+        }
+        void presentAttacks();
+        return;
+      }
+      if (unit && E.HEROES[unit.type]) {
+        selected = unit.id;
+        flankEnemy = null;
+        render();
+      }
+      return;
+    }
+    if (unit && E.HEROES[unit.type]) {
+      selected = unit.id;
+      render();
+    } else if (E.deploy(state, selected, x, y)) {
+      update();
+    } else if (E.act(state, selected, x, y)) {
+      void presentAttacks();
+    }
+  }
+
+  function reset() {
+    roles = defaultRoles.slice();
+    selected = roles[0];
+    state = null;
+    animating = false;
+    update();
+  }
+
+  control.addEventListener("click", (event) => {
+    if (animating) return;
+    const source = event.target.closest("[data-action]");
+    if (!source) return;
+    const { action } = source.dataset;
+    const [verb, id] = action.split(":");
+    switch (verb) {
+      case "role":
+        if (roles.includes(id)) roles = roles.filter((role) => role !== id);
+        else roles = [...roles.slice(-1), id];
+        break;
+      case "start":
+        if (roles.length !== 2) return;
+        state = E.createRun(roles);
+        selected = roles[0];
+        break;
+      case "battle": E.beginBattle(state); break;
+      case "hit": E.hit(state); break;
+      case "stand": E.stand(state); break;
+      case "chances": E.viewActionChances(state); break;
+      case "peek": E.peek(state); break;
+      case "swap-mode":
+        if (E.canSwap(state)) choosingSwap = !choosingSwap;
+        break;
+      case "swap-card":
+        if (choosingSwap && E.swapCard(state, Number(id))) choosingSwap = false;
+        break;
+      case "swap-pick": E.resolveSwap(state, Number(id)); break;
+      case "swap-skip": E.resolveSwap(state, null); break;
+      case "light-mode":
+        if (E.lightReady(state)) usingLight = !usingLight;
+        flankEnemy = null;
+        break;
+      case "end": E.endTurn(state); break;
+      case "next":
+        if (state.phase === "between") E.startRound(state);
+        break;
+      case "upgrade": E.chooseUpgrade(state, id); break;
+      case "chapter": E.continueChapter(state); break;
+      case "roster": reset(); return;
+      default: return;
+    }
+    update();
+    control.querySelector(`[data-action="${action}"]:not(:disabled)`)?.focus({ preventScroll: true });
+  });
+  squad.addEventListener("click", (event) => {
+    if (animating) return;
+    const unit = event.target.closest("[data-hero]");
+    if (!unit) return;
+    selected = unit.dataset.hero;
+    flankEnemy = null;
+    render();
+    squad.querySelector(`[data-hero="${selected}"]`)?.focus({ preventScroll: true });
+  });
+  byId("help-button").addEventListener("click", () => byId("help").showModal());
+  developerButton.addEventListener("click", () => {
+    if (!state || animating) return;
+    const wasLost = state.phase === "lost";
+    if (!E.restoreSquad(state)) return;
+    if (wasLost) update();
+    else render();
+  });
+  developerClearButton.addEventListener("click", () => {
+    if (!state || animating || !E.clearEnemies(state)) return;
+    update();
+  });
+  byId("reset-button").addEventListener("click", () => byId("reset").showModal());
+  byId("reset").addEventListener("close", () => {
+    if (byId("reset").returnValue === "reset") reset();
+    byId("reset").returnValue = "";
+  });
+  window.addEventListener("keydown", (event) => {
+    if (animating || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]") || !state) return;
+    if (event.key === "Escape" && (usingLight || state.swapOffer)) {
+      usingLight = false;
+      flankEnemy = null;
+      if (state.swapOffer) E.resolveSwap(state, null);
+      update();
+      return;
+    }
+    if (state.phase !== "draw") return;
+    if (event.key === "Escape" && choosingSwap) {
+      choosingSwap = false;
+      update();
+    }
+    if (event.key.toLowerCase() === "h" && E.hit(state)) update();
+    if (event.key.toLowerCase() === "s" && E.stand(state)) update();
+  });
+
+  render();
+}());

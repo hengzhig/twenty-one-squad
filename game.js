@@ -24,7 +24,15 @@
   let choosingSwap = false;
   let usingLight = false;
   let flankEnemy = null;
+  let teleportPick = null;
+  let warriorPick = null;
   let animating = false;
+  let inspected = null;
+  let plannedStep = null;
+  let confirmEmber = null;
+  let intro = null;
+  let lastIntroRun = null;
+  let lastIntroStage = -1;
   const tiles = [];
 
   for (let y = 0; y < E.SIZE; y += 1) {
@@ -74,6 +82,10 @@
     return `${E.MONSTERS[owner.type].name}将移动到这里`;
   }
 
+  function selectedWarriorMove(options) {
+    return options.find(({ hero }) => hero.id === warriorPick) ?? options[0];
+  }
+
   function renderBoard(boardState) {
     const roundActive = state && ["draw", "act", "enemy"].includes(state.phase);
     const intents = roundActive ? state.intents.filter((intent) =>
@@ -83,9 +95,41 @@
     const positioning = state?.phase === "deploy";
     const lightOptions = usingLight ? E.lightOptions(boardState, active) : null;
     const flank = lightOptions?.flanks.find(({ enemy }) => enemy.id === flankEnemy);
-    const { moves, attacks } = lightOptions
-      ? { moves: flank?.landing ?? lightOptions.moves, attacks: lightOptions.flanks.map(({ enemy }) => enemy) }
-      : E.targetsFor(boardState, active);
+    const teleportOptions = teleportPick ? E.teleportOptions(boardState) : null;
+    const teleportTarget = teleportOptions?.find(({ hero }) => hero.id === teleportPick.heroId);
+    const spreadTargets = E.emberSpreadTargets(boardState);
+    const warriorOptions = boardState.flashCast || spreadTargets.length ? [] : E.warriorMoveOptions(boardState);
+    const warriorTarget = selectedWarriorMove(warriorOptions);
+    const planning = state?.phase === "draw" && !state.swapOffer;
+    const normalAttack = planning || (state?.phase === "act" && !lightOptions && !teleportOptions && !warriorTarget && !spreadTargets.length);
+    let { moves, attacks } = E.targetsFor(boardState, active, planning);
+    let forecastState = boardState;
+    let forecastHero = active;
+    const landing = planning && moves.find((p) => plannedStep?.x === p.x && plannedStep?.y === p.y);
+    if (landing) {
+      forecastHero = { ...active, ...landing };
+      forecastState = { ...boardState, heroes: boardState.heroes.map((h) => h === active ? forecastHero : h) };
+      attacks = E.targetsFor(forecastState, forecastHero, true).attacks;
+    }
+    if (lightOptions) {
+      moves = flank?.landing ?? lightOptions.moves;
+      attacks = lightOptions.flanks.map(({ enemy }) => enemy);
+    }
+    if (teleportOptions) {
+      moves = teleportTarget?.landings ?? [];
+      attacks = [];
+    }
+    if (boardState.flashCast) attacks = E.flashTargets(boardState);
+    if (warriorTarget) moves = warriorTarget.landings;
+    const attacker = boardState.flashCast ? boardState.heroes.find(({ type }) => type === "mage") : active;
+    if (boardState.flashCast) forecastHero = attacker;
+    const previews = new Map(normalAttack ? attacks.map((enemy) =>
+      [enemy, E.attackPreview(forecastState, forecastHero, enemy)]) : []);
+    const marked = [...previews.keys()].filter((enemy) => previews.get(enemy).splash);
+    const impact = marked.find((e) => e.id === confirmEmber || (planning && e.x === inspected?.x && e.y === inspected?.y))
+      ?? (marked.length === 1 ? marked[0] : null);
+    const splash = previews.get(impact)?.splash;
+    const stageBoss = E.STAGES[boardState.stage].boss;
     tiles.forEach((tile, index) => {
       const x = index % E.SIZE;
       const y = Math.floor(index / E.SIZE);
@@ -93,14 +137,25 @@
       const wall = boardState.walls.has(index);
       const markers = intents.filter((intent) => intent.cells.some((cell) => cell.x === x && cell.y === y));
       const danger = markers.filter((intent) => intent.kind === "attack").reduce((sum, intent) => sum + intent.damage, 0);
-      const fire = markers.some((intent) => intent.style === "fire");
+      const fire = markers.some((intent) => intent.style === "fire" && intent.damage > 0);
       const advance = markers.find((intent) => intent.kind === "move");
       const reinforcement = markers.some((intent) => intent.kind === "spawn");
       const reachable = moves.some((cell) => cell.x === x && cell.y === y);
       const deployable = positioning && E.canDeploy(boardState, x, y);
       const attackable = attacks.includes(unit);
+      const forecast = previews.get(unit);
+      const pressure = forecast?.pressure ?? 0;
+      const burns = splash?.affected.includes(unit);
+      const inspectedHere = planning && inspected?.x === x && inspected?.y === y;
       const canSwitch = !flank && lightOptions?.swaps.includes(unit);
+      const flankTarget = Boolean(flank && unit === flank.enemy);
       const ally = Boolean(unit && E.HEROES[unit.type]);
+      const teleportable = teleportOptions?.some(({ hero }) => hero === unit);
+      const teleportChosen = teleportable && unit === teleportTarget?.hero;
+      const warriorSelectable = warriorOptions.length > 1 && warriorOptions.some(({ hero }) => hero === unit);
+      const landingChosen = teleportPick?.landing?.x === x && teleportPick.landing.y === y;
+      const canReceiveEmber = spreadTargets.includes(unit);
+      const embers = Boolean(unit && !ally && E.hasEmber(boardState, unit));
       const meta = unit && (E.HEROES[unit.type] ?? E.MONSTERS[unit.type]);
       const plannedAttacks = unit ? intents.filter((intent) => intent.id === unit.id && intent.kind === "attack") : [];
       const shield = (positioning || roundActive) && unit && !ally ? E.shieldFacing(boardState, unit) : null;
@@ -109,14 +164,21 @@
         "tile", `ground-${(index * 7 + y * 2) % 4}`, wall && "wall",
         danger && "danger", fire && "fire-mark", advance && "advance-mark", reinforcement && "reinforcement-mark",
         (reachable || canSwitch) && "reachable", deployable && "deployable",
-        attackable && "attackable", ally && selected === unit.id && (positioning || state?.phase === "act") && "selected",
+        (inspectedHere || (landing && landing.x === x && landing.y === y)) && "inspected", burns && "splash-preview", attackable && "attackable", canSwitch && "switch-target", flankTarget && "flank-target",
+        (teleportable || (teleportTarget && reachable) || canReceiveEmber) && "spell-target",
+        (teleportChosen || landingChosen) && "spell-chosen", embers && "embered",
+        warriorSelectable && "warrior-target",
+        ally && (warriorTarget ? warriorTarget.hero === unit : selected === unit.id) && (positioning || planning || state?.phase === "act") && "selected",
       ].filter(Boolean).join(" ");
       const label = [
         E.positionName(x, y), wall && "路障", meta && `${meta.name}，生命 ${unit.hp}/${meta.hp}`,
         ...plannedAttacks.map((intent) => `准备${intent.verb}，${intent.damage} 点伤害`),
         shield && `盾朝 ${directionArrow(shield.x, shield.y)}`, exposed && "盾已放下",
-        deployable && "可以布阵", reachable && "可以移动", canSwitch && "可以换位",
-        attackable && (usingLight ? "可以绕背" : "可以攻击"), ...markers.map((intent) => intentLabel(boardState, intent)),
+        deployable && "可以布阵", reachable && (flank ? "可以落脚并攻击" : "可以移动"), canSwitch && "可以换位",
+        attackable && (flankTarget ? "已选绕背目标" : usingLight ? "可以绕背" : "可以攻击"),
+        forecast && `预计主伤害 ${forecast.damage}`, burns && `余火溅射 ${splash.power} 点`, pressure > 0 && `压阵伤害 +${pressure}`, warriorSelectable && "可选为借势移动的队员",
+        teleportable && "可传送的队员", landingChosen && "已选传送落点", embers && "有余火", canReceiveEmber && "可以承接余火",
+        ...markers.map((intent) => intentLabel(boardState, intent)),
       ].filter(Boolean).join(" · ");
       tile.title = label;
       tile.setAttribute("aria-label", label);
@@ -143,7 +205,7 @@
       if (plannedAttacks.length) {
         const badge = document.createElement("span");
         badge.className = "attack-power";
-        badge.textContent = plannedAttacks.length > 1 ? `火 ×${plannedAttacks.length}` : `攻 ${plannedAttacks[0].damage}`;
+        badge.textContent = plannedAttacks.length > 1 ? plannedAttacks.map((intent) => intent.damage).join("+") : `攻 ${plannedAttacks[0].damage}`;
         badge.setAttribute("aria-hidden", "true");
         tile.append(badge);
       }
@@ -154,15 +216,75 @@
         badge.setAttribute("aria-hidden", "true");
         tile.append(badge);
       }
+      if (canSwitch || (usingLight && attackable) || (flank && reachable)) {
+        const badge = document.createElement("span");
+        badge.className = "light-marker";
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = canSwitch ? "换" : flankTarget ? "定" : attackable ? "绕" : "落";
+        tile.append(badge);
+      }
+      if (teleportable || (teleportTarget && reachable) || canReceiveEmber || embers) {
+        const badge = document.createElement("span");
+        badge.className = canReceiveEmber || embers ? "spell-marker ember-marker" : "spell-marker";
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = canReceiveEmber ? "传" : embers ? "余火" : teleportChosen || landingChosen ? "定" : teleportable ? "选" : "落";
+        tile.append(badge);
+      }
+      if (pressure || warriorSelectable || burns) {
+        const badge = document.createElement("span");
+        badge.className = "warrior-marker";
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = [burns && `火−${splash.power}`, pressure && `${forecast.damage}伤·阵+${pressure}`].filter(Boolean).join(" ") || (unit === warriorTarget?.hero ? "定" : "选");
+        tile.append(badge);
+      }
       if (wall) tile.append(sprite("rock", "board-sprite rock"));
       if (unit) {
         const figure = document.createElement("span");
-        figure.className = `figure ${ally ? "friendly" : "hostile"}`;
+        figure.className = `figure ${ally ? "friendly" : "hostile"}${unit.type === stageBoss ? " boss-figure" : ""}`;
         figure.append(sprite(unit.type, "board-sprite"));
         figure.insertAdjacentHTML("beforeend", pips(unit.hp, meta.hp));
         tile.append(figure);
       }
     });
+    if (planning && inspected) {
+      const info = [];
+      if (landing) info.push(`走到 ${E.positionName(landing.x, landing.y)} 后${attacks.length ? "可攻击" + attacks.map((e) => E.MONSTERS[e.type].name).join("、") : "没有射程内的目标"}`);
+      const enemy = attacks.find((e) => e.x === inspected.x && e.y === inspected.y);
+      const preview = previews.get(enemy);
+      if (preview) {
+        info.push(`预计造成 ${preview.damage} 点伤害${preview.pressure ? `（含压阵 +${preview.pressure}）` : ""}`);
+        if (preview.splash) info.push(`余火波及 ${preview.splash.affected.length} 名敌人`);
+      }
+      const occupant = E.occupant(boardState, inspected.x, inspected.y);
+      if (occupant && E.MONSTERS[occupant.type]) {
+        const prepared = intents.filter((i) => i.id === occupant.id);
+        for (const i of prepared) info.push(i.kind === "move" ? `准备移动到 ${E.positionName(i.cells[0].x, i.cells[0].y)}`
+          : `${i.verb} ${i.damage} 伤 · ${i.cells.map((p) => E.positionName(p.x, p.y)).join("、")}`);
+      }
+      const incoming = intents.filter((i) => i.kind === "attack" && i.cells.some((p) => p.x === inspected.x && p.y === inspected.y));
+      if (incoming.length) info.push(incoming.map((i) => intentLabel(boardState, i)).join("；"));
+      if (!info.length) info.push("此格没有攻击预告");
+      return `预览 ${E.positionName(inspected.x, inspected.y)} · ${info.join("。")}。`;
+    }
+    if (confirmEmber) return "余火范围已标出。再点一次该敌人攻击，或点其他格更改选择。";
+    if (boardState.flashCast) return "闪现施法。点描边的敌人发一道火球，也可以跳过。";
+    if (spreadTargets.length) return "点带「传」的敌人传递余火。棋子上的「余火」可由队友引爆。";
+    if (warriorTarget) {
+      if (boardState.warriorMove.kind === "claim") return "踏阵。点高亮空格移动，或选择留在原地。";
+      return `借势。点高亮空格让${E.HEROES[warriorTarget.hero.type].name}移动。${warriorOptions.length > 1 ? "也可以切换队员。" : ""}`;
+    }
+    if (teleportPick?.landing) return "落点已选定。在指挥面板选择只传队友，或让法师跟进。";
+    if (teleportTarget) return `已选${E.HEROES[teleportTarget.hero.type].name}。点带「落」的空格传送。`;
+    if (teleportOptions) return "点带「选」的队员，再选落脚格。";
+    if (flank) return `已选${E.MONSTERS[flank.enemy.type].name}。点带「落」的空格，落地后会攻击它。`;
+    if (lightOptions) {
+      const choices = [
+        moves.length && "点高亮空格移动",
+        lightOptions.swaps.length && "点「换」交换站位",
+        lightOptions.flanks.length && "点「绕」选择敌人",
+      ].filter(Boolean);
+      return choices.length ? `${choices.join("，")}。` : "这名队员没有可用的轻装目标，可以切换队员。";
+    }
   }
 
   function selectionPanel() {
@@ -184,7 +306,7 @@
     control.innerHTML = `
       <div class="section-heading"><h2>战前布阵</h2></div>
       <p class="section-copy">选中一名队员，再点击后两排的亮格来摆放。就位后开战发牌。</p>
-      ${button("battle", "开战 <span aria-hidden='true'>→</span>", "primary wide")}
+      ${button("battle", "开战 <span aria-hidden='true'>→</span>", "primary wide", Boolean(intro))}
     `;
   }
 
@@ -194,10 +316,10 @@
     ].map(([label, count, number]) => `<span class="${active === number ? "hit-tier" : ""}"><b>${label}</b><small>${count}</small></span>`).join("");
   }
 
-  function cardMarkup(card, index, swappable) {
+  function cardMarkup(card, index, swappable = false, marked = false) {
     const rank = E.rankName(card.rank);
-    const tag = swappable ? "button" : "div";
-    return `<${tag}${swappable ? ` type="button" data-action="swap-card:${index}"` : ""} class="card ${"♥♦".includes(card.suit) ? "red" : ""}" aria-label="${swappable ? "换掉 " : ""}${card.suit} ${rank}">
+    const tag = swappable ? "button" : "span";
+    return `<${tag}${swappable ? ` type="button" data-action="swap-card:${index}"` : ""} class="card ${"♥♦".includes(card.suit) ? "red" : ""}${marked ? " marked-card" : ""}" aria-label="${swappable || marked ? "换掉 " : ""}${card.suit} ${rank}">
       <span class="card-rank">${rank}</span><span class="card-suit">${card.suit}</span><span class="card-index" aria-hidden="true">${rank}</span>
     </${tag}>`;
   }
@@ -228,22 +350,62 @@
     const bonuses = [];
     if (drawing && state.lightUses && E.handValue(state.hand).total <= 16) bonuses.push("停牌后可发动轻装");
     if ((drawing && E.pairReady(state)) || (acting && state.pairBonus)) bonuses.push("对子 · 首次攻击伤害 +1");
+    if (acting && state.sunderReady) bonuses.push("断岳 · 战士下次攻击伤害 +1");
     return bonuses.length ? `<p class="table-bonuses">${bonuses.join(" / ")}</p>` : "";
   }
 
-  function swapOfferMarkup({ index, cards }) {
+  function swapOfferMarkup({ index, cards }, currentTotal) {
     const original = state.hand[index];
+    const outcomes = cards.map((card) => {
+      const hand = state.hand.slice();
+      hand[index] = card;
+      return E.handValue(hand).total;
+    });
     return `
-      <p class="section-copy">准备换掉 ${E.rankName(original.rank)}${original.suit}。选一张换入，或保留原手牌。</p>
-      <div class="button-row">${cards.map((card, choice) => {
-        const hand = state.hand.slice();
-        hand[index] = card;
-        const { total } = E.handValue(hand);
-        const points = total > 21 ? `${total} 点 · 爆牌` : `${total} 点`;
-        return button(`swap-pick:${choice}`, `${E.rankName(card.rank)}${card.suit} <small>${points}</small>`,
-          total > 21 ? "secondary busted" : "secondary");
-      }).join("")}</div>
-      ${button("swap-skip", "放弃换牌", "quiet wide")}
+      <div class="swap-offer">
+        <p>准备换掉 ${E.rankName(original.rank)}${original.suit}。选一张换入，或保留原手牌。</p>
+        <div class="button-row">${cards.map((card, choice) => {
+          const total = outcomes[choice];
+          const steps = E.actionsFor(total);
+          return button(`swap-pick:${choice}`, `${cardMarkup(card)}
+            <span class="swap-outcome"><strong>${total} 点</strong><small>${steps ? `${steps} 步` : "爆牌"}</small></span>`,
+            `secondary swap-option${steps ? "" : " busted"}`);
+        }).join("")}</div>
+        ${button("swap-skip", `保留手牌 · ${currentTotal} 点`, outcomes.every((total) => total > 21) ? "primary wide" : "secondary wide")}
+        <p class="swap-cost">换入或保留手牌，都会消耗一次换牌机会。</p>
+      </div>
+    `;
+  }
+
+  function mageActionMarkup() {
+    if (state.flashCast) return button("flash-skip", "跳过闪现施法", "secondary wide");
+    const spread = state.emberSpreads[0];
+    if (spread) {
+      const count = Math.min(spread.remaining, E.emberSpreadTargets(state).length);
+      return `<p class="table-bonuses">传火 · 还能选择 ${count} 个高亮的敌人</p>${button("ember-skip", "结束传火", "secondary wide")}`;
+    }
+    if (!state.upgrades.includes("teleport")) return "";
+    const landing = teleportPick?.landing;
+    if (landing) {
+      return `<p class="table-bonuses">落点 ${E.positionName(landing.x, landing.y)} · 法师要跟进吗？</p>
+        <div class="button-row">${button("teleport-alone", "只传队友")}${button("teleport-follow", "法师跟进", "primary")}</div>
+        ${button("teleport-mode", "取消传送", "quiet")}`;
+    }
+    const destination = E.teleportReturn(state);
+    const label = teleportPick ? "取消传送" : `传送 · 余 ${state.teleportUses} 次`;
+    return `<div class="peek-row">${button("teleport-mode", label, teleportPick ? "secondary" : "quiet", !teleportPick && !E.teleportOptions(state).length)}
+      ${destination && !teleportPick ? button("teleport-return", `折返 ${E.positionName(destination.x, destination.y)}`, "quiet") : ""}</div>`;
+  }
+
+  function warriorActionMarkup() {
+    const options = E.warriorMoveOptions(state);
+    const active = selectedWarriorMove(options);
+    const claim = state.warriorMove.kind === "claim";
+    return `
+      <p class="table-bonuses">${claim ? "踏阵 · 战士可免费移动" : `借势 · ${E.HEROES[active.hero.type].name}可免费移动`}</p>
+      ${options.length > 1 ? `<div class="button-row">${options.map(({ hero }) =>
+        button(`warrior-pick:${hero.id}`, `移动${E.HEROES[hero.type].name}`, hero === active.hero ? "primary" : "secondary")).join("")}</div>` : ""}
+      ${button("warrior-skip", "留在原地", options.length > 1 ? "quiet" : "secondary wide")}
     `;
   }
 
@@ -251,6 +413,8 @@
     const { total, soft } = E.handValue(state.hand);
     const drawing = state.phase === "draw" && !state.swapOffer;
     const acting = state.phase === "act";
+    const selectingMageAction = acting && (state.flashCast || state.emberSpreads.length || teleportPick);
+    const selectingWarriorAction = acting && !selectingMageAction && state.warriorMove;
     const bust = state.outcome === "bust";
     const showSwap = drawing && (state.upgrades.includes("swap") || state.swapUses > 0);
     const swappable = choosingSwap && E.canSwap(state);
@@ -264,7 +428,7 @@
     control.innerHTML = `
       <div class="section-heading"><h2>本轮手牌</h2><span class="count-label ${bust ? "busted" : ""}" role="status">${status}</span></div>
       <div class="hand-table">
-        <div class="cards" aria-label="手牌">${state.hand.map((card, index) => cardMarkup(card, index, swappable)).join("")}</div>
+        <div class="cards" aria-label="手牌">${state.hand.map((card, index) => cardMarkup(card, index, swappable, state.swapOffer?.index === index)).join("")}</div>
         <div class="hand-total ${bust ? "busted" : total === 21 ? "jackpot" : ""}">
           <strong>${total}</strong><small>${soft ? "软手牌" : "点"}</small>
         </div>
@@ -273,17 +437,21 @@
       ${drawing ? actionChanceMarkup() : ""}
       ${tableBonuses(drawing, acting)}
       ${drawing ? `<div class="button-row">${button("hit", "要牌 <kbd>H</kbd>")}${button("stand", "停牌 <kbd>S</kbd>", "primary")}</div>` : ""}
-      ${acting ? (light ? `<div class="button-row">${light}${end}</div>` : end) : ""}
+      ${acting && !selectingMageAction && !selectingWarriorAction ? (light ? `<div class="button-row">${light}${end}</div>` : end) : ""}
+      ${acting ? (selectingWarriorAction ? warriorActionMarkup() : mageActionMarkup()) : ""}
       ${state.phase === "enemy" ? '<p class="phase-note" role="status">敌人正在按预告行动…</p>' : ""}
       ${state.phase === "between" ? button("next", "下一回合 <span aria-hidden='true'>→</span>", "primary wide") : ""}
       ${drawing ? `<div class="peek-row">
         ${button("chances", canViewChances ? "查看机会 · 余 1 次" : "机会已查看", "quiet", !canViewChances)}
         ${showPeek ? button("peek", `看牌 · 余 ${state.peekUses} 次`, "quiet", !state.peekUses || state.revealed.length > 0) : ""}
         ${showSwap ? button("swap-mode", swappable ? "取消换牌" : `${state.upgrades.includes("chooseSwap") ? "二选一换牌" : "换牌"} · 余 ${state.swapUses} 次`, "quiet", !E.canSwap(state)) : ""}
-        ${state.revealed.length ? `<span class="peek-result">牌堆顶 ${state.revealed.map((card) => `${E.rankName(card.rank)}${card.suit}`).join(" → ")}</span>` : ""}
       </div>` : ""}
+      ${drawing && state.revealed.length ? `<div class="peek-result" role="status">${state.revealed.map((card, index) => `
+        <span>${index === 0 ? "下一张" : "再下一张"} <strong>${E.rankName(card.rank)}${card.suit}</strong></span>`).join("")}</div>` : ""}
       ${swappable ? '<p class="table-bonuses">点击一张想换掉的手牌。</p>' : ""}
-      ${state.swapOffer ? swapOfferMarkup(state.swapOffer) : ""}
+      ${drawing && showSwap && state.swapUses > 0 && !E.canSwap(state)
+        ? '<p class="swap-cost">换牌可留到后续回合的两张起手牌。</p>' : ""}
+      ${state.swapOffer ? swapOfferMarkup(state.swapOffer, total) : ""}
       <p class="control-foot">${drawing && !state.deck.length ? "下次抽牌前洗回弃牌" : `余牌 ${state.deck.length} 张`} <span>超过 21 点即爆牌</span></p>
     `;
   }
@@ -298,7 +466,7 @@
         <h3 class="reward-group">${heading}</h3>
         <div class="roster">${state.rewardChoices.slice(group * 2, group * 2 + 2).map((id) => {
           const { icon, name, detail, tier, supply } = E.UPGRADES[id];
-          const branches = E.TABLE_BRANCHES[id];
+          const branches = E.SKILL_BRANCHES[id];
           const label = tier ? `${"一二三"[tier - 1]}级` : supply ? "下场生效" : "";
           return `<button type="button" class="role-option reward-option" data-action="upgrade:${id}">
             <span class="portrait" data-art="${icon}"></span>
@@ -378,7 +546,7 @@
       <ul class="enemy-list">${[...roster].map(([type, count]) => {
         const monster = E.MONSTERS[type];
         const numbers = [count > 1 ? `×${count}` : "", reinforcement?.type === type ? `第 ${reinforcement.round} 回合有援兵` : ""].filter(Boolean).join(" · ");
-        const attack = monster.range ? `${monster.verb} ${monster.damage} 点伤害 · 射程 ${monster.range} 格` : `每条${monster.verb} ${monster.damage} 点伤害`;
+        const attack = monster.range ? `${monster.verb} ${monster.damage} 点伤害 · 射程 ${monster.range} 格` : `${monster.verb} ${monster.damage} 点伤害`;
         const shield = monster.shield ? "盾朝下、左或右，每轮随机。从盾面正前方打来时，伤害减 1。" : "";
         const description = [shield, monster.detail].filter(Boolean).join("");
         return `<li class="enemy-entry">
@@ -394,6 +562,65 @@
     enemyPanel.querySelectorAll("[data-art]").forEach((slot) => slot.append(sprite(slot.dataset.art, "small-sprite")));
   }
 
+  function checkBossIntro(stage) {
+    if (intro && (state !== lastIntroRun || state?.phase !== "deploy" || state.stage !== lastIntroStage)) intro.close(false);
+    if (!stage.boss || state?.phase !== "deploy" || (lastIntroRun === state && lastIntroStage === state.stage)) return;
+    lastIntroRun = state;
+    lastIntroStage = state.stage;
+    const boss = state.enemies.find((e) => e.type === stage.boss);
+    const target = tiles[E.key(boss.x, boss.y)].querySelector(".boss-figure .sprite");
+    if (!target || !board.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const overlay = document.createElement("button");
+    overlay.type = "button";
+    overlay.className = "boss-intro";
+    const name = E.MONSTERS[boss.type].name;
+    overlay.setAttribute("aria-label", `${name}登场，点击跳过`);
+    const portrait = sprite(boss.type, "intro-portrait");
+    const caption = document.createElement("strong");
+    caption.className = "intro-name";
+    caption.textContent = name;
+    overlay.append(portrait, caption);
+    board.append(overlay);
+    board.classList.add("introducing");
+    const src = portrait.getBoundingClientRect();
+    const dst = target.getBoundingClientRect();
+    const dx = dst.left + dst.width / 2 - src.left - src.width / 2;
+    const dy = dst.top + dst.height / 2 - src.top - src.height / 2;
+    const scale = dst.width / src.width;
+    const end = `translate(${dx}px,${dy}px) scale(${scale})`;
+    const opts = { duration: 1900, fill: "forwards", easing: "ease-in-out" };
+    const flight = portrait.animate([
+      { opacity: 0, transform: "scale(.85)", filter: "brightness(.10) drop-shadow(1px 0 0 #b7a273)" },
+      { opacity: 1, transform: "scale(1)", filter: "brightness(.16) drop-shadow(1px 0 0 #b7a273)", offset: .14 },
+      { opacity: 1, transform: "scale(1)", filter: "brightness(.30) drop-shadow(1px 0 0 #b7a273)", offset: .54 },
+      { opacity: 1, transform: end, filter: "brightness(1)", offset: .96 },
+      { opacity: 1, transform: end, filter: "brightness(1)" },
+    ], opts);
+    caption.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .49 }, { opacity: 0, offset: .66 }, { opacity: 0 }], opts);
+    overlay.animate([{ backgroundColor: "#11180ec7" }, { backgroundColor: "#11180ec7", offset: .53 }, { backgroundColor: "transparent" }], opts);
+    function close(refresh = true) {
+      if (intro?.close !== close) return;
+      intro = null;
+      window.removeEventListener("resize", skip);
+      flight.cancel();
+      overlay.remove();
+      board.classList.remove("introducing");
+      if (refresh && state === lastIntroRun && state.phase === "deploy") {
+        deploymentPanel();
+        const landed = tiles[E.key(boss.x, boss.y)].querySelector(".boss-figure .sprite");
+        const landing = boss.type === "king" ? [{filter:"brightness(1.65)"},{filter:"brightness(1)"}]
+          : [{transform: boss.type === "warden" ? "translateY(-5%)" : "scale(1.06,.94)"},{transform:"none"}];
+        landed?.animate(landing, { duration: 200 });
+      }
+    }
+    function skip() { close(); }
+    intro = { close };
+    overlay.addEventListener("click", skip);
+    window.addEventListener("resize", skip);
+    flight.finished.then(skip, () => {});
+  }
+
   function render() {
     const stage = E.STAGES[state?.stage ?? 0];
     const preview = state ?? E.createRun(roles, () => 0.8);
@@ -401,7 +628,10 @@
     renderRoute(state?.phase === "won" ? E.CHAPTERS.length : stage.chapter);
     byId("stage-number").textContent = stage.chapterEnd ? `${stage.code} · 首领战` : stage.code;
     byId("stage-name").textContent = stage.name;
-    byId("round-info").textContent = state?.round ? `第 ${state.round} 回合` : "5 × 5 棋盘";
+    const objective = byId("objective");
+    objective.hidden = !state;
+    objective.textContent = stage.boss ? `胜利条件 · 击败${E.MONSTERS[stage.boss].name}` : "胜利条件 · 消灭全部敌人";
+    byId("round-info").textContent = state?.round ? `第 ${state.round} 回合` : `${E.SIZE} × ${E.SIZE} 棋盘`;
     byId("reposition-legend").hidden = state?.phase !== "deploy";
     byId("combat-legend").hidden = state?.phase === "deploy";
     byId("reset-button").hidden = !state;
@@ -409,10 +639,8 @@
     developerClearButton.disabled = !state || animating || !E.canClearEnemies(state);
     const hints = {
       deploy: "亮格可以布阵。点击棋盘或小队栏中的队员切换。",
-      draw: "先看敌人的预告，再决定要牌还是停牌。",
-      act: usingLight
-        ? flankEnemy ? "选择高亮的落脚格，落地后会攻击选中的敌人。" : "点高亮格移动，或点高亮的队友换位、敌人绕背。"
-        : "点队员切换，点亮起的空格移动，或点描边的敌人攻击。",
+      draw: "点队员预览行动，点亮格试算走位，点敌人查看伤害。停牌后可行动。",
+      act: "点队员切换，点击高亮的空格移动，或点击描边的敌人攻击。",
       enemy: "敌人的攻击会命中仍站在危险格的小队成员。",
       between: "敌方行动已结算。",
       reward: "选择一项本局升级，继续前进。",
@@ -420,8 +648,11 @@
       won: `${E.CHAPTERS.map(({ name }) => name).join("、")}已全部攻下。`,
       lost: "小队的两名队员都已倒下。",
     };
-    byId("board-hint").textContent = state ? hints[state.phase] : "配好两名队员，即可进入布阵。";
-    renderBoard(preview);
+    const skillHint = renderBoard(preview);
+    checkBossIntro(stage);
+    const hint = byId("board-hint");
+    const message = skillHint ?? (state ? hints[state.phase] : "配好两名队员，即可进入布阵。");
+    if (hint.textContent !== message) hint.textContent = message;
     if (!state) selectionPanel();
     else if (state.phase === "deploy") deploymentPanel();
     else if (state.phase === "reward") rewardPanel(stage);
@@ -435,11 +666,16 @@
 
   function update() {
     clearTimeout(timer);
+    inspected = null;
+    plannedStep = null;
+    confirmEmber = null;
     if (!state || !E.canSwap(state)) choosingSwap = false;
     if (!state || !E.lightReady(state)) {
       usingLight = false;
       flankEnemy = null;
     }
+    if (teleportPick && (!state || !E.teleportOptions(state).length)) teleportPick = null;
+    if (!state?.warriorMove) warriorPick = null;
     if (state && !state.heroes.some((hero) => hero.id === selected && hero.hp)) {
       selected = state.heroes.find((hero) => hero.hp)?.id;
     }
@@ -478,8 +714,63 @@
   }
 
   function onTile(x, y) {
-    if (!state || animating) return;
+    if (!state || animating || intro) return;
     const unit = E.occupant(state, x, y);
+    if (state.phase === "draw") {
+      if (state.swapOffer) return;
+      if (unit && E.HEROES[unit.type]) {
+        selected = unit.id;
+        plannedStep = null;
+      } else if (!unit) {
+        const active = state.heroes.find((h) => h.id === selected);
+        plannedStep = E.targetsFor(state, active, true).moves.find((p) => p.x === x && p.y === y) ?? null;
+      }
+      inspected = { x, y };
+      render();
+      return;
+    }
+    const actor = state.heroes.find((h) => h.id === selected);
+    if (!usingLight && !teleportPick && !state.warriorMove && !state.emberSpreads.length &&
+        E.targetsFor(state, actor).attacks.includes(unit) && E.attackPreview(state, actor, unit).splash?.affected.length && confirmEmber !== unit.id) {
+      confirmEmber = unit.id;
+      render();
+      return;
+    }
+    confirmEmber = null;
+    if (state.flashCast) {
+      if (unit && E.resolveFlashCast(state, unit.id)) void presentAttacks();
+      return;
+    }
+    if (state.emberSpreads.length) {
+      if (unit && E.resolveEmberSpread(state, unit.id)) update();
+      return;
+    }
+    if (state.warriorMove) {
+      const options = E.warriorMoveOptions(state);
+      if (options.some(({ hero }) => hero === unit)) {
+        warriorPick = unit.id;
+        render();
+      } else {
+        const choice = selectedWarriorMove(options);
+        if (choice && E.resolveWarriorMove(state, choice.hero.id, x, y)) update();
+      }
+      return;
+    }
+    if (teleportPick) {
+      const options = E.teleportOptions(state);
+      if (options.some(({ hero }) => hero === unit)) {
+        teleportPick = { heroId: unit.id };
+        render();
+        return;
+      }
+      const option = options.find(({ hero }) => hero.id === teleportPick.heroId);
+      if (option?.landings.some((point) => point.x === x && point.y === y)) {
+        teleportPick.landing = { x, y };
+        if (option.hero.type !== "mage" && state.upgrades.includes("followTeleport")) render();
+        else if (confirmTeleport()) update();
+      }
+      return;
+    }
     if (usingLight) {
       const hero = state.heroes.find(({ id }) => id === selected);
       if (E.lightOptions(state, hero).flanks.some(({ enemy }) => enemy === unit)) {
@@ -513,6 +804,13 @@
     }
   }
 
+  function confirmTeleport(follow = false) {
+    const landing = teleportPick?.landing;
+    if (!landing || !E.teleportHero(state, teleportPick.heroId, landing.x, landing.y, follow)) return false;
+    teleportPick = null;
+    return true;
+  }
+
   function reset() {
     roles = defaultRoles.slice();
     selected = roles[0];
@@ -537,7 +835,7 @@
         state = E.createRun(roles);
         selected = roles[0];
         break;
-      case "battle": E.beginBattle(state); break;
+      case "battle": if (!intro) E.beginBattle(state); break;
       case "hit": E.hit(state); break;
       case "stand": E.stand(state); break;
       case "chances": E.viewActionChances(state); break;
@@ -554,6 +852,24 @@
         if (E.lightReady(state)) usingLight = !usingLight;
         flankEnemy = null;
         break;
+      case "teleport-mode":
+        if (teleportPick) teleportPick = null;
+        else if (E.teleportOptions(state).length) teleportPick = { heroId: null };
+        usingLight = false;
+        flankEnemy = null;
+        break;
+      case "teleport-alone": confirmTeleport(); break;
+      case "teleport-follow": confirmTeleport(true); break;
+      case "teleport-return":
+        if (E.returnMage(state)) {
+          usingLight = false;
+          flankEnemy = null;
+        }
+        break;
+      case "flash-skip": E.resolveFlashCast(state, null); break;
+      case "ember-skip": E.resolveEmberSpread(state, null); break;
+      case "warrior-pick": warriorPick = id; break;
+      case "warrior-skip": E.resolveWarriorMove(state, null); break;
       case "end": E.endTurn(state); break;
       case "next":
         if (state.phase === "between") E.startRound(state);
@@ -564,23 +880,71 @@
       default: return;
     }
     update();
-    control.querySelector(`[data-action="${action}"]:not(:disabled)`)?.focus({ preventScroll: true });
+    if (verb === "swap-mode" && choosingSwap) {
+      control.querySelector('button.card')?.focus({ preventScroll: true });
+    } else if (verb === "swap-card" && state?.swapOffer) {
+      control.querySelector('[data-action="swap-skip"]')?.focus({ preventScroll: true });
+    } else {
+      control.querySelector(`[data-action="${action}"]:not(:disabled)`)?.focus({ preventScroll: true });
+    }
   });
   squad.addEventListener("click", (event) => {
     if (animating) return;
     const unit = event.target.closest("[data-hero]");
     if (!unit) return;
     selected = unit.dataset.hero;
+    inspected = null;
+    plannedStep = null;
+    confirmEmber = null;
+    if (state?.warriorMove && E.warriorMoveOptions(state).some(({ hero }) => hero.id === selected)) warriorPick = selected;
     flankEnemy = null;
     render();
     squad.querySelector(`[data-hero="${selected}"]`)?.focus({ preventScroll: true });
   });
+  const treeGroups = { table: "牌桌", warrior: "战士", mage: "法师", shield: "盾兵", ranger: "游侠" };
+  function renderSkills(group) {
+    const choices = byId("tree-groups");
+    choices.innerHTML = Object.entries(treeGroups).map(([id, name]) =>
+      `<button type="button" class="quiet" data-tree="${id}" aria-pressed="${id === group}">${name}</button>`).join("");
+    function branch(id, parent, depth) {
+      const skill = E.UPGRADES[id];
+      const children = E.SKILL_BRANCHES[id] ?? [];
+      const owned = state?.upgrades.includes(id);
+      const inSquad = group === "table" || state?.heroes.some((h) => h.type === group);
+      const eligible = state && inSquad && (!parent || state.upgrades.includes(parent));
+      const status = owned ? "已获得" : eligible ? "候选池" : "";
+      return `<li class="tree-node${owned ? " owned" : ""}">
+        <strong>${skill.name}</strong><small class="tree-tier">${["一级","二级","三级"][depth]}</small>
+        ${status ? `<small class="tree-state">${status}</small>` : ""}
+        <p>${skill.detail}</p>${children.length ? `<ul>${children.map((child) => branch(child, id, depth + 1)).join("")}</ul>` : ""}
+      </li>`;
+    }
+    const extras = group === "table" ? ["pair", "reserveLight", "reservePeek", "reserveSwap"] : [`reserve-${group}`];
+    const content = byId("tree-content");
+    content.innerHTML = `<h3>${treeGroups[group]}技能树</h3>` + E.GUIDE_ROOTS[group].map((id, index) => {
+      const skill = E.UPGRADES[id];
+      return `<details class="tree-route"${index === 0 ? " open" : ""}><summary>${skill.name}</summary>
+        <ul class="tree-roots">${branch(id, null, 0)}</ul></details>`;
+    }).join("") + `<details class="tree-route"><summary>其他奖励</summary><dl class="tree-extras">${extras.map((id) =>
+      `<dt>${E.UPGRADES[id].name}</dt><dd>${E.UPGRADES[id].detail}</dd>`).join("")}</dl></details>`;
+    content.scrollTop = 0;
+  }
+  byId("open-skills").addEventListener("click", () => {
+    renderSkills("table");
+    byId("skills").showModal();
+  });
+  byId("tree-groups").addEventListener("click", (event) => {
+    const tab = event.target.closest("[data-tree]");
+    if (!tab) return;
+    renderSkills(tab.dataset.tree);
+    byId("tree-groups").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+  });
   byId("help-button").addEventListener("click", () => byId("help").showModal());
   developerButton.addEventListener("click", () => {
     if (!state || animating) return;
-    const wasLost = state.phase === "lost";
+    const phase = state.phase;
     if (!E.restoreSquad(state)) return;
-    if (wasLost) update();
+    if (state.phase !== phase) update();
     else render();
   });
   developerClearButton.addEventListener("click", () => {
@@ -593,11 +957,16 @@
     byId("reset").returnValue = "";
   });
   window.addEventListener("keydown", (event) => {
+    if (intro && event.key === "Escape" && !document.querySelector("dialog[open]")) { intro.close(); return; }
     if (animating || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]") || !state) return;
-    if (event.key === "Escape" && (usingLight || state.swapOffer)) {
+    if (event.key === "Escape" && (usingLight || state.swapOffer || teleportPick || state.flashCast || state.emberSpreads.length || state.warriorMove)) {
       usingLight = false;
       flankEnemy = null;
+      teleportPick = null;
       if (state.swapOffer) E.resolveSwap(state, null);
+      if (state.flashCast) E.resolveFlashCast(state, null);
+      else if (state.emberSpreads.length) E.resolveEmberSpread(state, null);
+      else if (state.warriorMove) E.resolveWarriorMove(state, null);
       update();
       return;
     }

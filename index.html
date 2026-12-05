@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191e19">
-  <title>二十一小队 · v0.04</title>
+  <title>二十一小队 · v0.06</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="engine.js"></script>
   <script defer src="art.js"></script>
@@ -18,7 +18,7 @@
         <span class="mark" aria-hidden="true">21</span>
         <div>
           <div class="game-title">二十一小队</div>
-          <div class="wordmark">TWENTY-ONE SQUAD · v0.04</div>
+          <div class="wordmark">TWENTY-ONE SQUAD · v0.06</div>
         </div>
       </div>
       <nav class="utility" aria-label="游戏菜单">
@@ -37,13 +37,14 @@
             <div>
               <p class="eyebrow" id="stage-number">1-1</p>
               <h1 id="stage-name">风蚀前哨</h1>
+              <p id="objective" class="objective" hidden></p>
             </div>
-            <div class="round-info" id="round-info">5 × 5 棋盘</div>
+            <div class="round-info" id="round-info">6 × 6 棋盘</div>
           </div>
           <div class="board-wrap">
-            <div class="axis axis-top" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span></div>
-            <div class="axis axis-left" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
-            <div id="board" class="board" aria-label="五乘五战斗棋盘"></div>
+            <div class="axis axis-top" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span></div>
+            <div class="axis axis-left" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div>
+            <div id="board" class="board" aria-label="六乘六战斗棋盘"></div>
           </div>
           <div class="arena-footer">
             <div class="legend" id="reposition-legend" hidden>
@@ -55,7 +56,7 @@
               <span><i class="swatch available"></i>可移动</span>
               <span id="reinforcement-legend" hidden><i class="swatch reinforcement"></i>援兵入场</span>
             </div>
-            <p id="board-hint">配置小队后进入战斗。</p>
+            <p id="board-hint" aria-live="polite">配置小队后进入战斗。</p>
           </div>
         </section>
 
@@ -81,7 +82,7 @@
         <section>
           <h3>编队与布阵</h3>
           <p>从游侠、战士、盾兵和法师中选两人。每场开战前，点选队员，再点棋盘后两排的亮格布阵。</p>
-          <p>依次挑战永暮密林、葬城沙海和灰烬王庭。每个大关有三场，第三场是首领战。</p>
+          <p>依次挑战永暮密林、葬城沙海和灰烬王庭。每个大关有三场。普通战消灭全部敌人，首领战击败首领即可过关。</p>
         </section>
         <section>
           <h3>用 21 点换行动</h3>
@@ -97,19 +98,29 @@
         </section>
         <section>
           <h3>在敌人之前行动</h3>
-          <p>两名队员共用行动次数，也可以全给同一人。点选队员后，点击高亮的空格移动一格，或点击描边的敌人攻击。</p>
+          <p>要牌时点队员查看一步内的行动，点亮格试算从那里能打到谁。点敌人查看威胁来源和连携伤害。停牌后，两名队员共用行动次数，也可以全给同一人。点选队员后，点击高亮的空格移动一格，或点击描边的敌人攻击。</p>
           <p>战士和盾兵攻击上下左右相邻的敌人。游侠和法师的射程都是三格，游侠打横竖，法师还能打斜线。路障和其他棋子会挡住基础攻击。</p>
           <p>红格上的数字是预计伤害。可以走出红格，或先击倒发起攻击的敌人。石卫和石面督军的「盾」箭头会标出减伤方向，从这一侧打会少造成 1 点伤害。</p>
           <p>用完次数或点「结束行动」后，敌人按预告行动。结算后点「下一回合」重新发牌。</p>
         </section>
         <section>
-          <h3>战后升级</h3>
-          <p>前八场每赢一场，就能从两项兵种奖励和两项牌桌奖励中选一项。牌桌奖励从已解锁的候选池随机抽两项。初始有「轻装」和「看牌」，选中一个技能会把它的后续加入池子。两条路线可以同时发展。赢下 3-3 即通关。</p>
-          <p>拿到「看牌」后，要牌阶段可按按钮查看牌堆顶。拿到「轻装」后，以 16 点或以下停牌时，可点「轻装」查看可走的位置和技能目标。</p>
-          <p>进入下一场时，队员各回复 2 点生命，倒下的队员以 2 点生命归队。两名队员都倒下时，本局结束。</p>
+          <div class="help-upgrade-heading">
+            <h3>战后升级</h3>
+            <button id="open-skills" class="secondary" type="button" aria-haspopup="dialog">技能树 →</button>
+          </div>
+          <p>前八场每胜一场，从两项兵种和两项牌桌奖励中选一项。后续技能进入候选池，可以跨路线发展。</p>
+          <p>进入下一场时，每人回复 2 血，倒下的队员以 2 血归队。两人都倒下则本局结束。</p>
         </section>
       </div>
       <form method="dialog"><button class="primary" type="submit">返回棋盘</button></form>
+    </div>
+  </dialog>
+
+  <dialog id="skills" class="dialog help-dialog skills-dialog" aria-labelledby="skills-title">
+    <div class="dialog-content">
+      <div class="skills-head"><h2 id="skills-title">技能树</h2><form method="dialog"><button type="submit" class="quiet">返回玩法</button></form></div>
+      <nav id="tree-groups" class="tree-groups" aria-label="选择技能树"></nav>
+      <div id="tree-content" class="tree-content"></div>
     </div>
   </dialog>
 

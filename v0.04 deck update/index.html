@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#191e19">
+  <title>二十一小队 · v0.04</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="engine.js"></script>
+  <script defer src="art.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <div id="hit-flash" aria-hidden="true"></div>
+  <div class="shell">
+    <header class="masthead">
+      <div class="identity">
+        <span class="mark" aria-hidden="true">21</span>
+        <div>
+          <div class="game-title">二十一小队</div>
+          <div class="wordmark">TWENTY-ONE SQUAD · v0.04</div>
+        </div>
+      </div>
+      <nav class="utility" aria-label="游戏菜单">
+        <button id="help-button" class="quiet" type="button">玩法</button>
+        <button id="developer-button" class="quiet" type="button" title="回满全队生命" disabled>开发者</button>
+        <button id="developer-clear-button" class="quiet" type="button" title="清空本关敌人" disabled>开发者2</button>
+        <button id="reset-button" class="quiet" type="button" hidden>重新编队</button>
+      </nav>
+    </header>
+
+    <main>
+      <ol class="route" id="route" aria-label="战斗路线"></ol>
+      <div class="game-layout">
+        <section class="arena panel" aria-labelledby="stage-name">
+          <div class="arena-heading">
+            <div>
+              <p class="eyebrow" id="stage-number">1-1</p>
+              <h1 id="stage-name">风蚀前哨</h1>
+            </div>
+            <div class="round-info" id="round-info">5 × 5 棋盘</div>
+          </div>
+          <div class="board-wrap">
+            <div class="axis axis-top" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span></div>
+            <div class="axis axis-left" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+            <div id="board" class="board" aria-label="五乘五战斗棋盘"></div>
+          </div>
+          <div class="arena-footer">
+            <div class="legend" id="reposition-legend" hidden>
+              <span><i class="swatch available"></i>可布阵</span>
+            </div>
+            <div class="legend" id="combat-legend">
+              <span><i class="swatch threat"></i>攻击预告（伤害）</span>
+              <span><i class="swatch advance"></i>敌人移动</span>
+              <span><i class="swatch available"></i>可移动</span>
+              <span id="reinforcement-legend" hidden><i class="swatch reinforcement"></i>援兵入场</span>
+            </div>
+            <p id="board-hint">配置小队后进入战斗。</p>
+          </div>
+        </section>
+
+        <aside class="side" aria-label="小队与指令">
+          <section id="control" class="panel control" aria-label="指挥面板"></section>
+          <section id="squad" class="panel squad" aria-label="小队状态" hidden></section>
+          <section id="enemies" class="panel enemy-panel" aria-label="本关敌人" hidden></section>
+          <details id="upgrades" class="panel upgrade-panel" hidden>
+            <summary>已选技能 <span id="upgrade-count">0 项</span></summary>
+            <p id="upgrade-empty">本局还没有选择升级。</p>
+            <ul id="upgrade-list" class="upgrade-list" hidden></ul>
+          </details>
+          <section id="report" class="panel report" aria-label="战报" hidden></section>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="help" class="dialog help-dialog" aria-labelledby="help-title">
+    <div class="dialog-content">
+      <h2 id="help-title">玩法</h2>
+      <div class="help-sections">
+        <section>
+          <h3>编队与布阵</h3>
+          <p>从游侠、战士、盾兵和法师中选两人。每场开战前，点选队员，再点棋盘后两排的亮格布阵。</p>
+          <p>依次挑战永暮密林、葬城沙海和灰烬王庭。每个大关有三场，第三场是首领战。</p>
+        </section>
+        <section>
+          <h3>用 21 点换行动</h3>
+          <p>每回合先发两张牌。先看棋盘上的敌人预告，再决定「要牌」抽一张，还是「停牌」领取当前点数对应的行动次数。</p>
+          <dl class="rules">
+            <div><dt>16 点或以下</dt><dd>1 次行动</dd></div>
+            <div><dt>17–20 点</dt><dd>2 次行动</dd></div>
+            <div><dt>21 点</dt><dd>自动停牌，3 次行动</dd></div>
+            <div><dt>超过 21 点</dt><dd>爆牌，0 次行动，敌人直接行动</dd></div>
+          </dl>
+          <p>A 优先算 11 点，超过 21 点就改算 1 点。J、Q、K 都算 10 点。</p>
+          <p>每场战斗可用一次「查看机会」，看再抽一张后能拿到 1、2、3 次行动的大致机会。</p>
+        </section>
+        <section>
+          <h3>在敌人之前行动</h3>
+          <p>两名队员共用行动次数，也可以全给同一人。点选队员后，点击高亮的空格移动一格，或点击描边的敌人攻击。</p>
+          <p>战士和盾兵攻击上下左右相邻的敌人。游侠和法师的射程都是三格，游侠打横竖，法师还能打斜线。路障和其他棋子会挡住基础攻击。</p>
+          <p>红格上的数字是预计伤害。可以走出红格，或先击倒发起攻击的敌人。石卫和石面督军的「盾」箭头会标出减伤方向，从这一侧打会少造成 1 点伤害。</p>
+          <p>用完次数或点「结束行动」后，敌人按预告行动。结算后点「下一回合」重新发牌。</p>
+        </section>
+        <section>
+          <h3>战后升级</h3>
+          <p>前八场每赢一场，就能从两项兵种奖励和两项牌桌奖励中选一项。牌桌奖励从已解锁的候选池随机抽两项。初始有「轻装」和「看牌」，选中一个技能会把它的后续加入池子。两条路线可以同时发展。赢下 3-3 即通关。</p>
+          <p>拿到「看牌」后，要牌阶段可按按钮查看牌堆顶。拿到「轻装」后，以 16 点或以下停牌时，可点「轻装」查看可走的位置和技能目标。</p>
+          <p>进入下一场时，队员各回复 2 点生命，倒下的队员以 2 点生命归队。两名队员都倒下时，本局结束。</p>
+        </section>
+      </div>
+      <form method="dialog"><button class="primary" type="submit">返回棋盘</button></form>
+    </div>
+  </dialog>
+
+  <dialog id="reset" class="dialog">
+    <form method="dialog" class="dialog-content">
+      <h2>重新编队？</h2>
+      <p>结束这趟征程，回到小队选择。</p>
+      <div class="button-row">
+        <button class="secondary" value="cancel">继续当前战斗</button>
+        <button class="primary" value="reset">重新编队</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

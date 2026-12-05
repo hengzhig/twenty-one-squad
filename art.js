@@ -11,6 +11,9 @@
     mage: ["#6e5186", "#c5a6d8"],
     claw: ["#a3453f", "#e08066"],
     horn: ["#ac6341", "#ebaa6c"],
+    slant: ["#675873", "#d4bbd5"],
+    breaker: ["#89563b", "#e5c089"],
+    ashbow: ["#595770", "#bab8d4"],
     chief: ["#873c49", "#d97681"],
     guard: ["#545b5e", "#b1a38b"],
     warden: ["#494c59", "#b4aaa1"],
@@ -69,7 +72,7 @@
     }
 
     const [main, light] = palettes[type];
-    const monster = ["claw", "horn", "chief", "guard", "warden", "king"].includes(type);
+    const monster = Boolean(globalThis.SquadEngine.MONSTERS[type]);
     box(7, 28, 19, 2, monster ? "#4b3734" : "#404837");
     box(10, 27, 16, 1, monster ? "#4b3734" : "#404837");
     line(13, 19, 9, 27, ink, 2);
@@ -149,6 +152,29 @@
       box(12, 11, 1, 1, paper);
       box(16, 11, 1, 2, paper);
     }
+    if (type === "slant") {
+      line(7, 6, 16, 2, main, 3);
+      line(11, 9, 17, 7, ink);
+      line(18, 19, 28, 7, ink, 3);
+      line(19, 19, 28, 8, "#e1cee3", 2);
+      line(6, 20, 1, 13, light, 2);
+    }
+    if (type === "breaker" || type === "ashbow") {
+      box(7, 3, 13, 3, main);
+      line(8, 4, 4, 9, main, 2);
+      if (type === "breaker") {
+        box(17, 15, 14, 4, ink);
+        box(18, 16, 12, 2, "#dfa768");
+        line(21, 9, 26, 16, light, 2);
+        line(26, 16, 20, 23, light, 2);
+      } else {
+        line(20, 22, 26, 7, ink, 2);
+        line(20, 22, 29, 17, light, 2);
+        line(29, 17, 26, 7, light, 2);
+        line(19, 19, 29, 8, "#efc67a");
+        box(26, 8, 4, 1, paper);
+      }
+    }
     if (type === "claw") {
       line(21, 15, 26, 12, main, 2);
       line(23, 16, 29, 15, light);
@@ -183,6 +209,12 @@
     if (type === "warden") {
       line(8, 5, 5, 0, "#eee0bf", 2);
       line(17, 5, 21, 0, "#eee0bf", 2);
+      box(17, 9, 15, 15, ink);
+      box(18, 10, 13, 13, "#85887c");
+      box(19, 11, 11, 11, main);
+      box(18, 7, 3, 4, "#b8b2a1");
+      box(24, 7, 3, 4, "#b8b2a1");
+      box(29, 7, 3, 4, "#b8b2a1");
       box(20, 11, 11, 3, "#e5ba77");
       box(24, 15, 2, 7, "#e5ba77");
     }
@@ -192,6 +224,8 @@
       box(16, 0, 3, 3, "#f7c96d");
       box(12, 1, 3, 3, "#f7c96d");
       box(12, 3, 2, 2, "#fce894");
+      box(9, 14, 8, 9, "#773531");
+      box(6, 21, 15, 4, "#773531");
       line(12, 15, 7, 24, main, 2);
       line(17, 14, 22, 24, main, 2);
       line(23, 26, 26, 7, ink, 2);
@@ -243,9 +277,9 @@
     }
   }
 
-  async function showFlame(tile) {
+  async function showFlame(tile, volley = false) {
     const flame = document.createElement("span");
-    flame.className = "flame-burst";
+    flame.className = volley ? "volley-burst" : "flame-burst";
     flame.setAttribute("aria-hidden", "true");
     tile.append(flame);
     try {
@@ -265,8 +299,9 @@
       const from = tileCenter(source);
       const to = tileCenter(cell(effect.to));
       let lunge = Promise.resolve();
-      if (effect.fireCells) {
-        await Promise.all(effect.fireCells.map((point) => showFlame(cell(point))));
+      if (effect.fireCells || effect.volleyCells) {
+        const cells = effect.fireCells ?? effect.volleyCells;
+        await Promise.all(cells.map((point) => showFlame(cell(point), Boolean(effect.volleyCells))));
       } else if (effect.projectile) {
         await flyProjectile(board, from, to, effect.projectile, effect.ally);
       } else {
